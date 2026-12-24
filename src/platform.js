@@ -74,6 +74,10 @@ export const plat = {
   },
 
   vibrateShort() {},
+
+  createRewardedVideoAd() {
+    return null;
+  },
 };
 
 /**
@@ -216,6 +220,11 @@ export function initWxPlatform(wxApi) {
     } catch {
       /* 部分机型或基础库不支持振动 */
     }
+  };
+
+  plat.createRewardedVideoAd = (adUnitId) => {
+    if (!adUnitId || typeof wxApi.createRewardedVideoAd !== 'function') return null;
+    return wxApi.createRewardedVideoAd({ adUnitId });
   };
 
   return plat;

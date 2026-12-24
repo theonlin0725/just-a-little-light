@@ -7,14 +7,13 @@
 
 | 项 | 状态 |
 | --- | --- |
-| 微信小游戏工程 | ✅ `wechat/`，可导入开发者工具 |
-| 构建产物 | ✅ 110,299 bytes（约 108 KB），buildId `d41bb877a15d` |
-| 可下载构建包 | ✅ [v0.5.0 release](https://github.com/theonlin0725/just-a-little-light/releases/tag/v0.5.0) |
+| 微信小游戏工程 | ✅ `wechat/`，可导入开发者工具（同步构建 `wechat-v2-demo/`） |
+| 构建产物 | ✅ `npm run build:wechat` 实时产出（主包约 240 KB，远低于 4 MB 上限） |
 | 静态校验 | ✅ `npm run verify:wechat` 全部通过 |
 | AppID | ✅ 已写入 `config/wechat.config.json`（`wxa2d0086126adf6fb`） |
-| 激励视频代码 | ✅ 已接 `wx.createRewardedVideoAd` |
-| 广告位 ID | ❌ 未配置（`adUnitId` 为空） |
-| 真机广告 | ❌ 未验证 |
+| 激励视频代码 | ✅ 已按微信官方规范接入 `wx.createRewardedVideoAd`（单例复用 / 单次 `load→show` 重试 / 防重入 / `1000..1008` 错误码 / 音频联动 / 60 关含光学关打通） |
+| 广告位 ID | ⏳ 待配置（`adUnitId` 与 `adUnitIds` 为空，详见第 7 节上线步骤） |
+| 真机广告 | ⏳ 待填入真实 `adunit-xxx` 后真机验证 |
 | 体验版 / 正式版 | ❌ 未发布 |
 | 好友排行 / 云存档 | ❌ 未做 |
 
@@ -39,14 +38,19 @@
 {
   "appid": "wx1234567890abcdef",
   "adUnitId": "adunit-xxxxxxxxxxxx",
+  "adUnitIds": {
+    "hint": "",
+    "skin": ""
+  },
   "libVersion": "2.32.3"
 }
 ```
 
 - `appid`：小游戏 AppID。留空时产物是 `touristappid`，只能本地导入，不能上传。
-- `adUnitId`：激励视频广告位 ID。留空时广告返回「暂不可用」，其余玩法不受影响。
+- `adUnitId`：默认激励视频广告位 ID（提示、皮肤共用一个广告位时只填这里即可）。留空时微信端温和提示「暂未配置广告位」，不闪烁黑屏遮罩、不创建广告实例，其余玩法不受影响。
+- `adUnitIds`（可选）：如果想分别统计「提示」与「皮肤」两个广告位收益，可填入 `hint` / `skin` 独立 ID；留空项自动回退 `adUnitId`，同一 ID 自动共享单例实例。
 - 敏感信息（上传私钥、AppSecret）不要写进这个文件，也不要提交。
-- 也可以用环境变量覆盖：`WX_APPID=wx... WX_AD_UNIT_ID=adunit-... npm run build:wechat`。
+- 也可以用环境变量覆盖：`WX_APPID=wx... WX_AD_UNIT_ID=adunit-... WX_AD_UNIT_ID_HINT=adunit-... WX_AD_UNIT_ID_SKIN=adunit-... npm run build:wechat`。
 
 ## 4. 构建
 
@@ -116,21 +120,57 @@ wechat-dev/      QA 包：不压缩，带跳关 / 解锁 / 模拟奖励 —— �
 - [ ] 水晶「叮」可听；保持时的「滋滋」不刺耳；通关音不爆音。
 - [ ] 切后台 30 秒回来，不会叠多份 BGM。
 
-## 7. 广告接入说明
+## 7. 激励视频广告接入与上线指南
 
-代码在 `src/ads.js`，两个 provider：
+代码位于 `src/ads.js`（底层适配同步挂在 `src/platform.js`），提供两个 provider：
 
-- `simulated`：浏览器用，4.5 秒假播放器，带进度条；
-- `wx`：微信用，`wx.createRewardedVideoAd`。
+- `simulated`：浏览器调试用，4.5 秒模拟播放器（带进度条）；
+- `wx`：微信小游戏真实广告，`wx.createRewardedVideoAd`（配置为 `wx` 后绝不回退模拟）。
 
-规则：
+### 已实现的生产级机制
 
-- 只有 `isEnded === true` 才发奖；取消、未看完、无填充、超时都不发。
-- 广告期间冻结关卡仿真、计时、保持进度。
-- 切关/重开会使旧回调失效（令牌校验），不会误伤新关卡。
-- `adUnitId` 为空时，直接返回「广告暂不可用」，不创建广告实例。
+- **按 `adUnitId` 单例缓存复用**：`hint` 与 `skin` 共享同一 ID 时共用同一个实例，分别配置时各维护一个单例；每个实例仅绑定一次 `onClose` / `onError`，并通过中央分发杜绝重复发奖与内存泄漏。
+- **标准 `show()` → 单次 `load().then(() => show())` 重试**：首播失败（含同步 `onError`）时仅自动 `load` 一次再 `show`，绝不死循环请求导致 `1004` 风控。
+- **完整观看判定**：兼容微信官方 `(res && res.isEnded) || res === undefined`（低版本基础库 `< 2.1.0`）；提前关闭（`isEnded === false`）返回 `{ status: 'cancelled', rewarded: false, reason: 'closed' }`，不发奖并温和提示。
+- **防连点重入锁与音频联动**：请求进行中拒绝并发调用；播放前停止保持音效并暂停 WebAudio（含切后台 `onShow` 防误恢复）；无论发奖、提前退出还是报错，都在 `finally` 中收起遮罩并恢复音频。
+- **全错误码映射（`1000..1008`）**：
+  - `1004`：暂时没有合适的广告，稍后再试；
+  - `1002`：广告位配置无效，暂不可用；
+  - `1005 / 1006 / 1007 / 1008`：审核中 / 未通过 / 停用 / 已关闭；
+  - `1000 / 1001 / 1003`：后端 / 参数 / 内部错误。
+- **正常关闭后冷却预拉**：仅在真实播放关闭后按 5 秒最小间隔静默预拉一次缓存，失败静默吞掉。
 
-**尚未验证**：真实广告位的 eCPM、填充率、审核政策、激励视频在 iOS/Android 的差异。需要你用自己的流量主后台配置后真机测试。
+### 60 关激励点位（纯玩家主动触发，合规 IAA）
+
+- **皮肤解锁**：点击未解锁皮肤（`青焰 / 赤潮 / 星砂`）→ 明确标注「看广告解锁 ▶」→ 完整看完永久解锁并写入 `projection.save.v3`。
+- **经典关（1–19）提示**：保留既有新手友好阶梯——`tier <= 2` 或第 1 级方向提示免费，第 2 级移除障碍（`tier > 2`）与第 3 级直接给位置看广告解锁。
+- **光学关（20–60）提示**：
+  - 第 1 级「① 查看思路提示」全关永久免费；
+  - 第 2 级「② 显示目标落点」在入门教学关免费；在非教学挑战关看广告解锁，解锁后写入 `projection.save.v3`（`save.hints[levelId] = true`），**同一关重开或再进永久免费复看，不重复扣看广告**（纯摇杆关 Lv 41 / Lv 43 自动高亮 `snapAngles` 目标刻度点）。
+
+### 一步步上线填入真实 `adUnitId`
+
+1. **开通流量主**：登录微信公众平台 → 小游戏 → 左侧「推广」→「流量主」→ 满足条件后提交开通。
+2. **创建激励视频广告位**：进入「流量主」→「广告管理」→「新建广告位」→ 选择「激励视频广告」→ 填写名称（如 `提示解锁` / `皮肤解锁`，也可以先建 1 个共用）→ 复制生成的 `adunit-xxxxxxxxxxxx`。
+3. **填入配置**：打开 `config/wechat.config.json`：
+   - 共用 1 个广告位：只改第 6 行 `"adUnitId": "adunit-你的真实ID"`；
+   - 拆成 2 个广告位：分别填 `"adUnitIds": { "hint": "adunit-提示ID", "skin": "adunit-皮肤ID" }`。
+4. **重新构建并静态校验**：
+   ```bash
+   npm test
+   npm run build:wechat
+   npm run verify:wechat
+   npm run test:wx
+   ```
+   确认终端输出中的 `广告状态 已配置真实广告位 ID`（且 `wechat/` 与 `wechat-v2-demo/` 均通过校验）。
+5. **微信开发者工具验证**：导入 `wechat/`（不是根目录），点皮肤或第 22 关「提示 → 显示目标落点」，开发者工具模拟器会弹出微信测试激励视频；检查控制台 `[ads]` 无异常、`isEnded: true` 发奖并写入存档、提前关闭不发奖。
+6. **真机预览验证**：使用开发者工具「预览」二维码在 **iOS + Android 真机**上实测：
+   - 完整看完发奖且音乐恢复；
+   - 提前关闭不发奖、无残留遮罩；
+   - 若遇到 `1004`（新广告位刚创建无填充常见）有中文提示且不卡死；
+   - 杀进程重进后已解锁皮肤与光学关落点提示仍在。
+
+**尚未验证**：真实广告位的 eCPM、填充率、审核政策及 iOS/Android 真实渲染差异，需在填入真实 `adUnitId` 后真机实测。
 
 ## 8. 存档
 

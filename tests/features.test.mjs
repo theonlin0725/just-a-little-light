@@ -13,6 +13,7 @@ const { LEVELS } = await import('../src/levels-live.js');
 const { sceneToScreen } = await import('../src/layout.js');
 const { WALL_L } = await import('../src/config.js');
 const { ads } = await import('../src/ads.js');
+const { sfx } = await import('../src/audio.js');
 const { SKINS } = await import('../src/skins.js');
 const { mechanismForLevel, isBasicTutorial, teachesDualLight } = await import('../src/tutorial.js');
 
@@ -133,11 +134,84 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   g3.enterRemoveMode();
   g3.removeSel = { kind: 'block', index: 0 };
   g3.confirmRemove();
-  p2[0]('cancelled');
+  p2[0]({ status: 'cancelled', rewarded: false, reason: 'closed', message: '广告未看完，没有奖励' });
   await new Promise((r) => setTimeout(r, 0));
   ok(g3.removed.size === 0, '广告未看完不会移除障碍');
   ok(g3.modal === null, '取消后回到游戏');
 
+  // 音频 suspend/resume 联动（广告期间暂停，结束后恢复；切后台中则保持暂停）
+  let suspended = 0;
+  let resumed = 0;
+  const realSuspend = sfx.suspend.bind(sfx);
+  const realResume = sfx.resume.bind(sfx);
+  sfx.suspend = () => { suspended++; };
+  sfx.resume = () => { resumed++; };
+  const p3 = [];
+  ads.showRewarded = () => new Promise((res) => p3.push(res));
+  const gAudio = new Game();
+  gAudio.startLevel(12);
+  gAudio.startAd(() => {});
+  ok(suspended === 1 && resumed === 0, '播放广告前暂停音频');
+  p3[0]({ status: 'nofill', rewarded: false, reason: 'no_fill', message: '暂时没有合适的广告，稍后再试' });
+  await new Promise((r) => setTimeout(r, 0));
+  ok(resumed === 1 && gAudio.toastMsg.includes('暂时没有合适的广告'), '报错退出后恢复音频并提示错误原因');
+
+  // 光学关（20–60）提示阶梯：教学关免费，挑战关第 1 级免费、第 2 级看广告永久解锁并写存档
+  for (const k of Object.keys(store)) delete store[k];
+  const gBeam = new Game();
+  gBeam.save.unlocked = 59;
+  gBeam.startLevel(19); // 第 20 关 初折（教学关）
+  ok(gBeam.beamHintFree(1) && gBeam.beamHintFree(2), '光学教学关（第 20 关）两级提示均免费');
+
+  gBeam.startLevel(21); // 第 22 关 Z 字回廊（非教学挑战关）
+  ok(gBeam.beamHintFree(1) && !gBeam.beamHintFree(2), '光学挑战关（第 22 关）1 级免费、2 级需看广告');
+  gBeam.requestBeamHint(1);
+  ok(gBeam.hintTier === 1 && !!gBeam.beamHintText, '光学挑战关 1 级文字提示免费开启');
+
+  // 光学关广告期间冻结 BeamSession 计时与保持进度
+  gBeam.beam.started = true;
+  run(gBeam, 0.5);
+  const be0 = gBeam.beam.elapsed;
+  const bh0 = gBeam.beam.hold;
+  const p4 = [];
+  let gotPlacement = '';
+  ads.showRewarded = (pl) => {
+    gotPlacement = pl;
+    return new Promise((res) => p4.push(res));
+  };
+  gBeam.requestBeamHint(2);
+  ok(gBeam.modal === 'ad' && gotPlacement === 'hint', '光学挑战关 2 级提示走 hint 广告位');
+  run(gBeam, 1.0);
+  ok(gBeam.beam.elapsed === be0 && gBeam.beam.hold === bh0, '广告期间光学关计时与保持进度完全冻结');
+  p4[0]({ status: 'completed', rewarded: true, reason: 'ended', message: '' });
+  await new Promise((r) => setTimeout(r, 0));
+  ok(gBeam.beam.hintRings === true && gBeam.save.hints[22] === true, '光学挑战关看完广告高亮落点并写入存档');
+  ok(store['projection.save.v3'] && store['projection.save.v3'].includes('"hints"'), '存档 projection.save.v3 持久化提示解锁');
+
+  // 重开或重新进入该关永久免费复看，不再弹广告
+  const gBeamReload = new Game();
+  gBeamReload.startLevel(21);
+  ok(gBeamReload.beamHintUnlocked() && gBeamReload.beamHintFree(2), '重进第 22 关仍保持落点提示已解锁');
+  let calledAdAgain = false;
+  ads.showRewarded = () => {
+    calledAdAgain = true;
+    return Promise.resolve({ status: 'completed', rewarded: true });
+  };
+  gBeamReload.requestBeamHint(2);
+  ok(!calledAdAgain && gBeamReload.beam.hintRings === true, '已解锁光学关重开直接免费开启落点高亮，不重复扣看广告');
+
+  // 未配置广告位时（wx provider），点击不闪烁黑屏遮罩也不打断音频
+  ads._reset();
+  ads.configure({ provider: 'wx', adUnitId: '' });
+  const suspBefore = suspended;
+  const gNoId = new Game();
+  gNoId.startLevel(12);
+  gNoId.startAd(() => {});
+  ok(gNoId.modal === null && suspended === suspBefore && gNoId.toastMsg.includes('暂未配置广告位'), '未配置 adUnitId 时温和提示且不闪黑屏遮罩');
+
+  sfx.suspend = realSuspend;
+  sfx.resume = realResume;
+  ads._reset();
   ads.showRewarded = realShow;
 }
 

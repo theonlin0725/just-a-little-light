@@ -49,6 +49,8 @@ ok(kb < 4096, `主包 ${kb.toFixed(1)} KB < 4 MB（无需分包）`);
 
 // 关键能力确实被编进包里
 ok(gameJs.includes('wx.createRewardedVideoAd'), '包含真实激励视频调用');
+ok(gameJs.includes('onClose') && gameJs.includes('onError') && gameJs.includes('offClose'), '包含激励视频事件绑定与解绑');
+ok(gameJs.includes('1004') && gameJs.includes('1002') && gameJs.includes('1008'), '包含微信激励视频错误码 1002/1004/1008 处理');
 ok(gameJs.includes('getSystemInfoSync'), '包含设备信息适配');
 ok(gameJs.includes('onTouchStart') && gameJs.includes('onTouchEnd'), '包含触摸适配');
 ok(gameJs.includes('onHide') && gameJs.includes('onShow'), '包含前后台生命周期');
@@ -123,8 +125,12 @@ if (hasDemo) {
   }
 }
 
+const adIdsInfo = info.adUnitIds || {};
+const anyAdConfigured = !!(info.adConfigured || info.adUnitId || adIdsInfo.hint || adIdsInfo.skin);
 console.log(`\n${fail ? `✗ ${fail} 项未通过` : '✓ 微信包静态检查全部通过'}`);
-console.log(`  appid    ${info.appid || '(未配置)'}`);
-console.log(`  adUnitId ${info.adUnitId || '(未配置)'}`);
-console.log(`  QA 入口  ${info.qa ? '包含（勿直接提审）' : '已移除'}`);
+console.log(`  appid     ${info.appid || '(未配置)'}`);
+console.log(`  adUnitId  ${info.adUnitId || '(未配置)'}`);
+console.log(`  adUnitIds hint=${adIdsInfo.hint || '(回退 adUnitId)'} skin=${adIdsInfo.skin || '(回退 adUnitId)'}`);
+console.log(`  广告状态  ${anyAdConfigured ? '已配置真实广告位 ID' : '⚠ 未配置（将提示“暂未配置广告位”，上线前请在 config/wechat.config.json 填入 adunit-xxx）'}`);
+console.log(`  QA 入口   ${info.qa ? '包含（勿直接提审）' : '已移除'}`);
 process.exit(fail ? 1 : 0);

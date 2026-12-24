@@ -1,15 +1,20 @@
 {
-  "buildId": "4c0e2f4fe226",
-  "builtAt": "2026-12-24T09:40:01.272Z",
+  "buildId": "34f3b8ce843e",
+  "builtAt": "2026-12-24T10:41:11.667Z",
   "channel": "release-mirror",
   "defaultMode": "classic",
   "appid": "wxa2d0086126adf6fb",
   "adUnitId": null,
+  "adUnitIds": {
+    "hint": null,
+    "skin": null
+  },
+  "adConfigured": false,
   "qa": false,
   "minified": true,
   "libVersion": "2.32.3",
-  "bytes": 242751,
-  "sha256": "7d964624ac13926e61839b2804b09c9d5c129abf972639c4eb394111e1a0fd54",
+  "bytes": 249428,
+  "sha256": "6d2b88ca5b2f5506474f57a55c4db3ab4c6efa5f287ebdc1de7c953746675eed",
   "files": [
     "game.js",
     "game.json",

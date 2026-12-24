@@ -42,8 +42,10 @@
   const handlers = { start: [], move: [], end: [], cancel: [], show: [], hide: [], resize: [] };
   let first = true;
   const created = [];
-  const adLog = { created: 0, show: 0, load: 0 };
+  const adLog = { created: 0, show: 0, load: 0, onCloseBind: 0, onErrorBind: 0, offClose: 0, offError: 0 };
+  const adPool = new Map();
   let adInstance = null;
+  let adFailNextShows = 0;
 
   window.wx = {
     __fire(kind, ev) { handlers[kind].forEach((f) => f(ev)); },
@@ -82,22 +84,36 @@
     canvasToTempFilePath(o) { o.success && o.success({ tempFilePath: 'tmp.png' }); },
     saveImageToPhotosAlbum(o) { o.success && o.success(); },
     createRewardedVideoAd(opts) {
+      const adUnitId = (opts && opts.adUnitId) || '';
       adLog.created++;
-      adLog.adUnitId = opts && opts.adUnitId;
-      const closeCbs = [];
-      const errorCbs = [];
+      adLog.adUnitId = adUnitId;
+      const closeCbs = new Set();
+      const errorCbs = new Set();
       adInstance = {
-        onClose(f) { closeCbs.push(f); },
-        onError(f) { errorCbs.push(f); },
+        adUnitId,
+        onClose(f) { adLog.onCloseBind++; closeCbs.add(f); },
+        offClose(f) { adLog.offClose++; closeCbs.delete(f); },
+        onError(f) { adLog.onErrorBind++; errorCbs.add(f); },
+        offError(f) { adLog.offError++; errorCbs.delete(f); },
         load() { adLog.load++; return Promise.resolve(); },
-        show() { adLog.show++; return Promise.resolve(); },
-        __close(res) { closeCbs.forEach((f) => f(res)); },
-        __error(err) { errorCbs.forEach((f) => f(err)); },
+        show() {
+          adLog.show++;
+          if (adFailNextShows > 0) {
+            adFailNextShows--;
+            return Promise.reject({ errCode: 1000, errMsg: 'show fail' });
+          }
+          return Promise.resolve();
+        },
+        destroy() {},
+        __close(res) { [...closeCbs].forEach((f) => f(res)); },
+        __error(err) { [...errorCbs].forEach((f) => f(err)); },
       };
+      adPool.set(adUnitId, adInstance);
       return adInstance;
     },
   };
-  window.__ad = () => adInstance;
+  window.__ad = (id) => (id ? adPool.get(id) : adInstance);
+  window.__adFailNextShow = (n = 1) => { adFailNextShows = n; };
 })();
 </script>
 <script src="../wechat-dev/game.js"></script>
@@ -267,13 +283,43 @@ window.addEventListener('unhandledrejection', (e) => {
     await wait(60);
     ok(!game.__rewarded, '提前关闭不发放奖励');
 
-    // 广告错误：不阻塞游戏
+    // 广告错误：1004 无填充 / 1002 无效 ID，均不阻塞游戏
     game.modal = null;
     game.startAd(() => { game.__rewarded2 = true; });
     await wait(20);
     window.__ad().__error({ errCode: 1004, errMsg: 'no advertisement' });
     await wait(60);
-    ok(!game.__rewarded2 && game.modal === null, '无填充时回到游戏且不发奖');
+    ok(!game.__rewarded2 && game.modal === null && game.toastMsg.includes('暂时没有合适的广告'), '1004 无填充时回到游戏并提示原因');
+
+    game.modal = null;
+    game.startAd(() => { game.__rewarded3 = true; });
+    await wait(20);
+    window.__ad().__error({ errCode: 1002, errMsg: 'invalid adUnitId' });
+    await wait(60);
+    ok(!game.__rewarded3 && game.modal === null && game.toastMsg.includes('广告位配置无效'), '1002 无效广告位时回到游戏并提示原因');
+
+    // 单例复用 + show 失败转 load→show 重试
+    const loadsBefore = wx.__adLog.load;
+    const showsBefore = wx.__adLog.show;
+    window.__adFailNextShow(1);
+    game.startAd(() => { game.__rewardedRetry = true; }, { placement: 'hint' });
+    await wait(40);
+    window.__ad().__close({ isEnded: true });
+    await wait(60);
+    ok(game.__rewardedRetry && wx.__adLog.load > loadsBefore && wx.__adLog.show >= showsBefore + 2, 'show 失败后 load→show 重试成功并发奖');
+    ok(wx.__adLog.created === 1 && wx.__adLog.onCloseBind === 1 && wx.__adLog.onErrorBind === 1, '全流程按 adUnitId 单例复用且只绑定一次监听');
+
+    // 光学挑战关第 22 关：第 2 级目标落点看广告解锁并写入 wx 主存档
+    game.save.unlocked = 59;
+    game.startLevel(21);
+    game.activate('hint');
+    const bRow = game.hintRow(1);
+    tap(bRow.x + 40, bRow.y + bRow.h / 2);
+    ok(game.modal === 'ad', '微信端光学挑战关第 2 级提示触发激励视频');
+    await wait(20);
+    window.__ad().__close({ isEnded: true });
+    await wait(60);
+    ok(game.beam.hintRings === true && wx.__store['projection.save.v3'] && wx.__store['projection.save.v3'].includes('"22":true'), '微信端光学挑战关看完广告解锁落点并写入主存档');
 
     // 切到 safe 应该降低 backing，但布局矩形仍然铺满
     const q1 = qa.setQuality('safe');

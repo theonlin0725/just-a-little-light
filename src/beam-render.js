@@ -2492,9 +2492,21 @@ export function drawBeamPlayfield(ctx, s, time) {
 
   drawPlayboardFrame(ctx, s, themeId);
 
-  // 提示模式：高亮推荐落点 snapPoints
+  // 提示模式：高亮推荐落点 snapPoints；纯摇杆关（无 snapPoints）高亮目标角度刻度点
   if (s.hintRings && s.phase === 'play') {
-    const pts = scene.snapPoints || [];
+    const pts = (scene.snapPoints || []).slice();
+    if (!pts.length) {
+      for (const l of scene.lights || []) {
+        if (!l.joystick || !Array.isArray(l.snapAngles)) continue;
+        for (const deg of l.snapAngles) {
+          const hAng = (wrapAngle(-deg) * Math.PI) / 180;
+          pts.push({
+            x: l.x + Math.cos(hAng) * JOYSTICK.handleD,
+            y: l.y + Math.sin(hAng) * JOYSTICK.handleD,
+          });
+        }
+      }
+    }
     const pulse = 0.5 + 0.5 * Math.sin(time * 3.5);
     ctx.save();
     for (const pt of pts) {

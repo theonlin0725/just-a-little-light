@@ -80,6 +80,7 @@ class Sfx {
   }
 
   suspend() {
+    this.stopHold();
     try {
       const p = this.ctx && this.ctx.state === 'running' && this.ctx.suspend && this.ctx.suspend();
       if (p && p.catch) p.catch(() => {});

@@ -624,10 +624,60 @@ export class Game {
   }
 
   hintFree(tier) {
+    if (this.mode === 'beam') return this.beamHintFree(tier);
     return this.level.tier <= 2 || tier === 1;
   }
 
+  beamHintUnlocked(id = this.level && this.level.id) {
+    return !!(id && this.save && this.save.hints && this.save.hints[id]);
+  }
+
+  /** 光学关提示阶梯：第 1 级文字思路永久免费；第 2 级目标落点教学关或已解锁关免费，其余挑战关看激励视频解锁 */
+  beamHintFree(tier) {
+    if (tier <= 1) return true;
+    return !!this.level.tutorial || this.beamHintUnlocked();
+  }
+
+  requestBeamHint(tier) {
+    if (!this.beam) return;
+    if (tier === 1) {
+      this.beamHintText = this.level.hint || '拖动光学元件，使光路照亮全部水晶并稳住 3 秒。';
+      this.beam.showFeedback(this.beamHintText, 4.5);
+      this.hintTier = Math.max(this.hintTier, 1);
+      this.modal = null;
+      sfx.hint();
+      return;
+    }
+    if (this.beam.hintRings) {
+      this.modal = null;
+      return;
+    }
+    const id = this.level.id;
+    const apply = (fromAd = false) => {
+      if (!this.beam) return;
+      this.beam.hintRings = true;
+      this.hintTier = Math.max(this.hintTier, 2);
+      this.modal = null;
+      sfx.hint();
+      this.toast(fromAd ? '广告奖励已到账：落点提示已解锁' : '已高亮推荐落点');
+    };
+    if (this.beamHintFree(2)) {
+      apply(false);
+      return;
+    }
+    this.startAd(() => {
+      if (!this.save.hints) this.save.hints = {};
+      this.save.hints[id] = true;
+      persist(this.save);
+      apply(true);
+    }, { placement: 'hint' });
+  }
+
   requestHint(tier) {
+    if (this.mode === 'beam') {
+      this.requestBeamHint(tier);
+      return;
+    }
     if (tier <= this.hintTier) return;
     if (this.hintFree(tier)) {
       this.hintTier = tier;
@@ -642,32 +692,58 @@ export class Game {
       this.modal = null;
       sfx.hint();
       this.toast('广告奖励已到账：提示已解锁');
-    });
+    }, { placement: 'hint' });
   }
 
-  startAd(onDone) {
+  startAd(onDone, opts = {}) {
     if (this.modal === 'ad' || ads.isBusy()) return; // 防重复点击 / 并发展示
+    const placement = opts && opts.placement ? opts.placement : 'default';
+
+    // 微信端未配置广告位时直接温和提示，不闪烁黑屏遮罩、不打断背景音乐
+    if (ads.provider === 'wx' && !ads.isAvailable(placement)) {
+      this.toast(ERROR_TEXT.unconfigured);
+      return;
+    }
+
     const token = ++this.adToken;
     this.modal = 'ad';
+    this.dragging = false;
+    if (this.beam) this.beam.pointerUp();
     this.adProgress = null; // null = 真实广告，进度未知
     sfx.suspend();
 
-    // 无论成功、失败、同步抛错、Promise 拒绝，都必须把弹窗收掉
+    // 无论成功、失败、同步抛错、Promise 拒绝，都必须把弹窗收掉并恢复音频
     const finish = (res) => {
-      sfx.resume();
-      if (token !== this.adToken) return; // 切关 / 重开：旧回调作废
-      if (this.modal === 'ad') this.modal = null;
-      this.adProgress = null;
-      const status = res && res.status ? res.status : 'error';
-      if (status === 'completed') {
-        onDone();
-        return;
+      try {
+        if (token !== this.adToken) return; // 切关 / 重开：旧回调作废
+        if (this.modal === 'ad') this.modal = null;
+        this.adProgress = null;
+        const ok =
+          res === 'completed' ||
+          !!(res && (res.rewarded === true || res.status === 'completed'));
+        if (ok) {
+          onDone();
+          return;
+        }
+        const status =
+          typeof res === 'string'
+            ? res
+            : res && res.status
+              ? res.status
+              : 'error';
+        const msg =
+          (res && typeof res === 'object' && res.message) ||
+          (status === 'cancelled'
+            ? ERROR_TEXT.closed
+            : ERROR_TEXT[status] || ERROR_TEXT.unavailable);
+        this.toast(msg);
+      } finally {
+        if (!this.hidden) sfx.resume();
       }
-      this.toast(status === 'cancelled' ? '广告未看完，没有奖励' : ERROR_TEXT[status] || '广告不可用');
     };
 
     try {
-      const p = ads.showRewarded((k) => {
+      const p = ads.showRewarded(placement, (k) => {
         if (token === this.adToken) this.adProgress = k;
       });
       Promise.resolve(p).then(finish, (e) => finish({ status: 'error', detail: e }));
@@ -767,7 +843,7 @@ export class Game {
       this.toast('障碍已移除 · 重开会恢复');
     };
     if (this.hintFree(2)) apply();
-    else this.startAd(apply);
+    else this.startAd(apply, { placement: 'hint' });
   }
 
   /* ---------------- 皮肤 ---------------- */
@@ -790,12 +866,12 @@ export class Game {
       return;
     }
     this.startAd(() => {
-      this.save.skins.unlocked.push(id);
+      if (!this.save.skins.unlocked.includes(id)) this.save.skins.unlocked.push(id);
       this.save.skins.equipped = id;
       this.skin = skinById(id);
       persist(this.save);
       this.toast(`已解锁「${this.skin.name}」`);
-    });
+    }, { placement: 'skin' });
   }
 
   /* ---------------- 选关 ---------------- */
@@ -898,21 +974,9 @@ export class Game {
 
     if (this.modal === 'hint') {
       if (this.mode === 'beam' && this.beam) {
-        if (this.inRect(this.hintRow(0), x, y)) {
-          this.beamHintText = this.level.hint || '拖动光学元件，使光路照亮全部水晶并稳住 3 秒。';
-          this.beam.showFeedback(this.beamHintText, 4.5);
-          this.hintTier = Math.max(this.hintTier, 1);
-          this.modal = null;
-          sfx.hint();
-        } else if (this.inRect(this.hintRow(1), x, y)) {
-          this.beam.hintRings = true;
-          this.hintTier = Math.max(this.hintTier, 2);
-          this.modal = null;
-          sfx.hint();
-          this.toast('已高亮推荐落点');
-        } else if (this.inRect(this.ui.close, x, y)) {
-          this.modal = null;
-        }
+        if (this.inRect(this.hintRow(0), x, y)) this.requestBeamHint(1);
+        else if (this.inRect(this.hintRow(1), x, y)) this.requestBeamHint(2);
+        else if (this.inRect(this.ui.close, x, y)) this.modal = null;
         return;
       }
       if (this.inRect(this.hintRow(0), x, y)) this.requestHint(1);

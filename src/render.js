@@ -1444,23 +1444,39 @@ function drawHintPanel(ctx, g, time) {
     const beamTitles = ['① 查看思路提示', '② 显示目标落点'];
     for (let i = 0; i < 2; i++) {
       const row = g.hintRow(i);
-      const unlocked = i === 0 ? g.hintTier >= 1 : !!(g.beam && g.beam.hintRings);
+      const isRingActive = i === 1 && !!(g.beam && g.beam.hintRings);
+      const isUnlocked = i === 0 ? g.hintTier >= 1 : isRingActive || g.beamHintUnlocked();
+      const isFree = i === 0 || g.beamHintFree(2);
       roundRect(ctx, row.x, row.y, row.w, row.h, 16);
-      ctx.fillStyle = unlocked ? `rgba(${COOL},0.10)` : 'rgba(255,255,255,0.04)';
+      ctx.fillStyle = isUnlocked ? `rgba(${COOL},0.10)` : 'rgba(255,255,255,0.04)';
       ctx.fill();
-      ctx.strokeStyle = unlocked ? `rgba(${COOL},0.45)` : 'rgba(255,255,255,0.09)';
+      ctx.strokeStyle = isUnlocked ? `rgba(${COOL},0.45)` : 'rgba(255,255,255,0.09)';
       ctx.lineWidth = 1;
       ctx.stroke();
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = unlocked ? `rgba(${COOL},0.95)` : 'rgba(220,230,244,0.85)';
+      ctx.fillStyle = isUnlocked ? `rgba(${COOL},0.95)` : 'rgba(220,230,244,0.85)';
       ctx.font = `500 22px ${FONT_UI}`;
       ctx.fillText(beamTitles[i], row.x + 24, row.y + row.h / 2);
 
       ctx.textAlign = 'right';
       ctx.font = `400 18px ${FONT_UI}`;
-      ctx.fillStyle = unlocked ? `rgba(${COOL},0.65)` : 'rgba(200,212,230,0.55)';
-      ctx.fillText(unlocked ? '已开启' : '免费', row.x + row.w - 24, row.y + row.h / 2);
+      if (i === 0) {
+        ctx.fillStyle = isUnlocked ? `rgba(${COOL},0.65)` : 'rgba(200,212,230,0.55)';
+        ctx.fillText(isUnlocked ? '已开启' : '免费', row.x + row.w - 24, row.y + row.h / 2);
+      } else if (isRingActive) {
+        ctx.fillStyle = `rgba(${COOL},0.65)`;
+        ctx.fillText('已开启', row.x + row.w - 24, row.y + row.h / 2);
+      } else if (g.beamHintUnlocked()) {
+        ctx.fillStyle = `rgba(${COOL},0.75)`;
+        ctx.fillText('已解锁 · 开启', row.x + row.w - 24, row.y + row.h / 2);
+      } else if (isFree) {
+        ctx.fillStyle = 'rgba(200,212,230,0.55)';
+        ctx.fillText('免费', row.x + row.w - 24, row.y + row.h / 2);
+      } else {
+        ctx.fillStyle = `rgba(${WARM},0.78)`;
+        ctx.fillText('看广告解锁 ▶', row.x + row.w - 24, row.y + row.h / 2);
+      }
     }
     pill(ctx, g.ui.close, { label: '关闭' });
     ctx.restore();
@@ -1520,7 +1536,8 @@ function drawAdModal(ctx, g, time) {
   ctx.fillText('激励视频', VIEW.w / 2, 500);
   ctx.fillStyle = 'rgba(150,165,190,0.6)';
   ctx.font = `400 20px ${FONT_UI}`;
-  ctx.fillText('模拟广告 · 接入微信后替换为真实广告位', VIEW.w / 2, 546);
+  const isWx = ads.provider === 'wx';
+  ctx.fillText(isWx ? '正在加载激励视频…' : '模拟广告 · 浏览器调试用，微信端走真实广告位', VIEW.w / 2, 546);
 
   const w = 360;
   const x = (VIEW.w - w) / 2;

@@ -23,16 +23,17 @@ import { planFrame, STEP } from './loop.js';
 
 /* 构建时由 scripts/build-wechat.mjs 注入（直接引用，打包器才能常量折叠） */
 const AD_UNIT_ID = __WX_AD_UNIT_ID__;
+const AD_UNIT_IDS = __WX_AD_UNIT_IDS__;
 const BUILD_ID = __WX_BUILD_ID__;
 const QA = __WX_QA__;
 const DEFAULT_MODE = __WX_DEFAULT_MODE__;
 
 initWxPlatform(wx);
 
-// 真实广告：provider 固定 wx。adUnitId 为空时 ads 内部直接返回 unavailable，不创建实例
-ads.configure({ provider: 'wx', adUnitId: AD_UNIT_ID });
-if (!AD_UNIT_ID) {
-  console.warn('[ads] 未配置广告位 ID：激励视频返回"广告暂不可用"，不创建广告实例');
+// 真实广告：provider 固定 wx。支持单 adUnitId 与独立 adUnitIds（hint/skin）；均为空时直接返回"暂未配置广告位"，不创建实例
+ads.configure({ provider: 'wx', adUnitId: AD_UNIT_ID, adUnitIds: AD_UNIT_IDS });
+if (!ads.available) {
+  console.warn('[ads] 未配置广告位 ID：激励视频返回"暂未配置广告位"，不创建广告实例');
 }
 
 const canvas = plat.canvas;
@@ -139,7 +140,7 @@ wx.onShow((res) => {
   refreshViewport('show'); // 旋转 / 分屏 / 从后台回来都可能改窗口
   last = Date.now();
   game.setHidden(false);
-  sfx.resume();
+  if (game.modal !== 'ad') sfx.resume();
   applyLaunchQuery(res && res.query);
 });
 if (wx.onWindowResize) {
@@ -270,7 +271,7 @@ if (QA) {
   installQa({
     game,
     buildId: BUILD_ID,
-    adUnitId: AD_UNIT_ID,
+    adUnitId: ads.available ? (AD_UNIT_ID || 'multi') : '',
     ads,
     layout: () => ({
       scale: layout.scale,

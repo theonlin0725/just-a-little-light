@@ -15,7 +15,13 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const cfg = JSON.parse(await readFile(path.join(ROOT, 'config/wechat.config.json'), 'utf8'));
 const appid = process.env.WX_APPID || cfg.appid || '';
-const adUnitId = process.env.WX_AD_UNIT_ID || cfg.adUnitId || '';
+const adUnitId = String(process.env.WX_AD_UNIT_ID || cfg.adUnitId || '').trim();
+const rawAdIds = cfg.adUnitIds && typeof cfg.adUnitIds === 'object' ? cfg.adUnitIds : {};
+const adUnitIds = {
+  hint: String(process.env.WX_AD_UNIT_ID_HINT || rawAdIds.hint || '').trim(),
+  skin: String(process.env.WX_AD_UNIT_ID_SKIN || rawAdIds.skin || '').trim(),
+};
+const adConfigured = !!(adUnitId || adUnitIds.hint || adUnitIds.skin);
 const onlyRelease = process.argv.includes('--release-only');
 
 const stubPath = path.join(ROOT, 'config', '.qa-stub.js');
@@ -66,6 +72,7 @@ async function bundleInto(
     ...common,
     define: {
       __WX_AD_UNIT_ID__: JSON.stringify(adUnitId),
+      __WX_AD_UNIT_IDS__: JSON.stringify(adUnitIds),
       __WX_QA__: 'true',
       __WX_BUILD_ID__: JSON.stringify('pending'),
       __WX_DEFAULT_MODE__: JSON.stringify(defaultMode),
@@ -77,6 +84,7 @@ async function bundleInto(
     ...common,
     define: {
       __WX_AD_UNIT_ID__: JSON.stringify(adUnitId),
+      __WX_AD_UNIT_IDS__: JSON.stringify(adUnitIds),
       __WX_QA__: qa ? 'true' : 'false',
       __WX_BUILD_ID__: JSON.stringify(buildId),
       __WX_DEFAULT_MODE__: JSON.stringify(defaultMode),
@@ -124,6 +132,11 @@ async function bundleInto(
     defaultMode,
     appid: useAppId || null,
     adUnitId: adUnitId || null,
+    adUnitIds: {
+      hint: adUnitIds.hint || null,
+      skin: adUnitIds.skin || null,
+    },
+    adConfigured,
     qa,
     minified: minify,
     libVersion: cfg.libVersion,
@@ -159,5 +172,9 @@ for (const { outDir, info } of results) {
   console.log(`  sha256   ${info.sha256}`);
 }
 console.log(`  appid     ${appid || '(未配置，占位 touristappid)'}`);
-console.log(`  adUnitId  ${adUnitId || '(未配置，激励视频会返回不可用)'}`);
+console.log(`  adUnitId  ${adUnitId || '(未配置)'}`);
+console.log(`  adUnitIds hint=${adUnitIds.hint || '(回退 adUnitId)'} skin=${adUnitIds.skin || '(回退 adUnitId)'}`);
+if (!adConfigured) {
+  console.log('  ⚠ 尚未配置真实激励视频广告位 ID（激励视频将提示“暂未配置广告位”，上线前请在 config/wechat.config.json 填入 adunit-xxx）');
+}
 if (!appid) console.log('\n没有 AppID：只能本地导入体验，上传与体验版二维码需要你填入真实 AppID。');
