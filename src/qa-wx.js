@@ -19,8 +19,8 @@ export function installQa({ game, buildId, adUnitId, layout, ads, extra }) {
       game.startLevel(i);
     },
     jumpToBeam(i = 0) {
-      game.startBeamDemo(i | 0);
-      console.log(`[qa] beam level ${i | 0}`);
+      game.startLevel(19 + Math.max(0, Math.min(40, i | 0)));
+      console.log(`[qa] beam level ${20 + Math.max(0, Math.min(40, i | 0))}`);
     },
     grantSkin(id) {
       if (!game.save.skins.unlocked.includes(id)) game.save.skins.unlocked.push(id);

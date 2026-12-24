@@ -7,7 +7,9 @@ import { quality } from './quality.js';
 import { nudgeVisible } from './nudge.js';
 import { computeSceneLayout, sceneMatrix, sceneToScreen } from './layout.js';
 import { ads } from './ads.js';
-import { drawBeam } from './beam-render.js';
+import { drawBeamPlayfield } from './beam-render.js';
+import { drawVectorHand } from './beam-surface.js';
+import { tutorialView } from './tutorial-flow.js';
 
 /**
  * 叠加模式：Web 用 'lighter' 保持既有观感；
@@ -961,11 +963,38 @@ function drawNudge(ctx, g, time) {
 
 function drawHoldMeter(ctx, g, time) {
   if (g.phase !== 'play') return;
+  const k = Math.min(1, g.holdTime / HOLD_TIME);
+  const allLit = g.allLit;
+
+  if (g.mode === 'beam') {
+    const inGrace = !!(g.beam && g.beam.inHoldGrace);
+    if (!allLit && !inGrace && g.holdTime <= 0.01) return;
+    const x0 = 24;
+    const w = VIEW.w - 48;
+    const y = 186;
+    ctx.save();
+    roundRect(ctx, x0, y, w, 5, 2.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    roundRect(ctx, x0, y, Math.max(5, w * k), 5, 2.5);
+    ctx.fillStyle = inGrace
+      ? `rgba(255,175,110,${0.55 + Math.sin(time * 16) * 0.35})`
+      : '#EFCC86';
+    ctx.fill();
+    if (allLit) {
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = `rgba(239,204,134,${0.86 + 0.14 * Math.sin(time * 6)})`;
+      ctx.font = `600 20px ${FONT_UI}`;
+      ctx.fillText(`保持 ${g.holdTime.toFixed(1)} / ${HOLD_TIME.toFixed(0)}s`, VIEW.w - 36, 174);
+    }
+    ctx.restore();
+    return;
+  }
+
   const w = 300;
   const x = (VIEW.w - w) / 2;
   const y = 1070;
-  const k = Math.min(1, g.holdTime / HOLD_TIME);
-  const allLit = g.allLit;
 
   ctx.save();
   roundRect(ctx, x, y, w, 8, 4);
@@ -990,46 +1019,122 @@ function drawHoldMeter(ctx, g, time) {
     ctx.fillStyle = `rgba(${COOL},${0.85 + 0.15 * Math.sin(time * 8)})`;
     ctx.font = `600 24px ${FONT_UI}`;
     ctx.fillText(`保持 ${g.holdTime.toFixed(1)} / ${HOLD_TIME.toFixed(0)} 秒`, VIEW.w / 2, y - 14);
-  } else if (g.teachBasic) {
-    // 基础规则只解释一次，后续关卡不再铺满这行字
-    ctx.fillStyle = 'rgba(190,204,224,0.42)';
-    ctx.font = `400 21px ${FONT_UI}`;
-    ctx.fillText('全部点亮并连续保持 3 秒', VIEW.w / 2, y - 14);
   }
+  ctx.restore();
+}
+
+function drawClassicTutorial(ctx, g, time) {
+  if (g.phase !== 'play' || g.mode === 'beam' || !g.classicTut) return;
+  const view = tutorialView(g.classicTut);
+  if (view.done) return;
+
+  const L0 = g.lights && g.lights[0];
+  const goal = L0 && L0.goal;
+  const hideGuides = g.dragging || g.allLit || view.index > 0;
+
+  if (!hideGuides && L0 && goal) {
+    const from = sceneToScreen(L0.pos, g.sceneLayout, g.sceneDir || 'cw');
+    const to = sceneToScreen(goal, g.sceneLayout, g.sceneDir || 'cw');
+    const pulse = 1 + Math.sin(time * 3.2) * 0.06;
+
+    // 呼吸虚线目标圈
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(to.x, to.y, 40 * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(124, 240, 196, 0.09)';
+    ctx.fill();
+    ctx.setLineDash([7, 6]);
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = 'rgba(124, 240, 196, 0.85)';
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    if (Math.hypot(to.x - from.x, to.y - from.y) > 8) {
+      const cycle = (time * 0.65) % 1;
+      let prog = 0;
+      let alpha = 0.86;
+      if (cycle < 0.14) {
+        prog = 0;
+        alpha = (cycle / 0.14) * 0.86;
+      } else if (cycle < 0.72) {
+        const u = (cycle - 0.14) / 0.58;
+        prog = u * u * (3 - 2 * u);
+      } else if (cycle < 0.9) {
+        prog = 1;
+      } else {
+        prog = 1;
+        alpha = (1 - (cycle - 0.9) / 0.1) * 0.86;
+      }
+      const px = from.x + (to.x - from.x) * prog;
+      const py = from.y + (to.y - from.y) * prog;
+      const ang = Math.atan2(to.y - from.y, to.x - from.x);
+
+      ctx.save();
+      ctx.globalAlpha = 0.56;
+      ctx.strokeStyle = 'rgba(239, 204, 134, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 7]);
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      drawVectorHand(ctx, px, py, ang, alpha, 'a');
+    }
+  }
+
+  // 顶部简洁分步 Toast（避开微信右上角胶囊与玩法带）
+  const msg = `${view.index + 1}/${view.total} · ${view.toast}`;
+  ctx.save();
+  ctx.font = `600 21px ${FONT_UI}`;
+  const tw = ctx.measureText(msg).width;
+  const bw = Math.min(VIEW.w - 64, tw + 48);
+  const bx = (VIEW.w - bw) / 2;
+  const by = 204;
+  roundRect(ctx, bx, by, bw, 46, 23);
+  ctx.fillStyle = 'rgba(14, 22, 36, 0.94)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232, 205, 155, 0.28)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#F4ECE0';
+  ctx.fillText(msg, VIEW.w / 2, by + 23);
   ctx.restore();
 }
 
 function drawHud(ctx, g, time) {
   const lv = g.levelIndex;
+  const isBeam = g.mode === 'beam';
+  const beamCrystals = isBeam && g.beam && g.beam.result ? g.beam.result.crystals || [] : [];
+  const litN = isBeam
+    ? beamCrystals.filter((c) => c.ok).length
+    : g.crystals.filter((c) => c.lit).length;
+  const totalN = isBeam ? beamCrystals.length : g.crystals.length;
+
   ctx.save();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
-  ctx.fillStyle = `rgba(${WARM},0.55)`;
+  // 左对齐避让微信右上角胶囊安全区，且不显示多余顶部计时器
+  ctx.fillStyle = `rgba(${WARM},0.65)`;
   ctx.font = `500 20px ${FONT_UI}`;
-  ctx.fillText(`第 ${String(lv + 1).padStart(2, '0')} 关 · 共 ${LEVELS.length}`, 52, 84);
+  ctx.fillText(`第 ${String(lv + 1).padStart(2, '0')} 关 · 共 ${LEVELS.length}`, 40, 88);
 
-  ctx.fillStyle = 'rgba(236,242,252,0.92)';
-  ctx.font = `600 36px ${FONT_TITLE}`;
-  ctx.fillText(g.level.name, 50, 128);
+  ctx.fillStyle = 'rgba(244,236,224,0.95)';
+  ctx.font = `600 34px ${FONT_TITLE}`;
+  ctx.fillText(g.level.name, 38, 130);
 
-  const litN = g.crystals.filter((c) => c.lit).length;
   ctx.font = `500 19px ${FONT_UI}`;
-  ctx.fillStyle = `rgba(${COOL},0.62)`;
-  ctx.fillText(`水晶 ${litN} / ${g.crystals.length}`, 52, 162);
-  if (g.level.distance) {
-    ctx.fillStyle = `rgba(${WARM},0.5)`;
-    ctx.fillText(`移动 ${g.distance.toFixed(0)}`, 176, 162);
-  }
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(200,212,230,0.42)';
-  ctx.font = `400 20px ${FONT_UI}`;
-  ctx.fillText(fmtT(g.levelTime), VIEW.w - 52, 84);
-  if (g.lights.length > 1 && g.teachDual) {
-    ctx.fillStyle = `rgba(${WARM},0.4)`;
-    ctx.font = `400 17px ${FONT_UI}`;
-    ctx.fillText(`双光源 · 拖动第 ${g.active + 1} 盏`, VIEW.w - 52, 112);
+  ctx.fillStyle = `rgba(${COOL},0.72)`;
+  ctx.fillText(`水晶 ${litN} / ${totalN}`, 40, 162);
+  if (!isBeam && g.level.distance) {
+    ctx.fillStyle = `rgba(${WARM},0.55)`;
+    ctx.fillText(`移动 ${g.distance.toFixed(0)}`, 164, 162);
   }
   ctx.restore();
 
@@ -1039,8 +1144,8 @@ function drawHud(ctx, g, time) {
 
   if (!g.removeMode) drawHoldMeter(ctx, g, time);
 
-  // 教学文案：只在该机制首次引入的关卡出现
-  if (g.phase === 'play' && g.teach && g.levelTime < 11) {
+  // 经典教学文案：第 1 关已有互动引导，这里只保留后续首次机制轻提示
+  if (g.phase === 'play' && !isBeam && g.teach && !g.classicTut && g.levelTime < 11) {
     const a = Math.min(1, (11 - g.levelTime) / 1.6) * (g.levelTime > 0.4 ? 1 : 0.2);
     ctx.save();
     ctx.globalAlpha = a;
@@ -1164,7 +1269,7 @@ function drawTitle(ctx, g, time) {
 
   ctx.fillStyle = 'rgba(206,218,236,0.62)';
   ctx.font = `400 25px ${FONT_UI}`;
-  ctx.fillText('拖动一点光，点亮所有水晶', VIEW.w / 2, 492);
+  ctx.fillText('投影与折反，点亮所有水晶', VIEW.w / 2, 492);
   ctx.fillText('并且连续保持 3 秒', VIEW.w / 2, 530);
 
   const unlocked = Math.min(g.save.unlocked, LEVELS.length - 1);
@@ -1173,11 +1278,10 @@ function drawTitle(ctx, g, time) {
     label: unlocked > 0 ? '继续' : '开始',
     sub: unlocked > 0
       ? `第 ${unlocked + 1} 关 · ${LEVELS[unlocked].name}`
-      : `${LEVELS.length} 关 · 从单光源到双侧水晶`,
+      : `${LEVELS.length} 关 · 光影与折反之旅`,
   });
   pill(ctx, g.ui.levels, { label: '选关' });
   pill(ctx, g.ui.skins, { label: `光源皮肤 · ${g.skin.name}` });
-  pill(ctx, g.ui.beam, { label: 'V2 光学试玩 · 5 个新机制' });
 
   const audio = (g.save && g.save.audio) || { bgm: true, sfx: true };
   audioToggle(ctx, g, g.ui.audioBgm, audio.bgm, '音乐');
@@ -1235,55 +1339,90 @@ function audioToggle(ctx, g, r, on, label) {
 }
 
 function drawWin(ctx, g, time) {
-  // 淡入进度用游戏时钟（winAt 记在 g.t 上），与装饰用的视觉时钟分开
-  const k = Math.min(1, (g.t - g.winAt) / 0.45);
+  const k = Math.min(1, (g.t - g.winAt) / 0.4);
   const r = g.result;
+  if (!r) return;
+  const last = g.levelIndex >= LEVELS.length - 1;
+
   ctx.save();
-  ctx.fillStyle = `rgba(4,5,9,${0.74 * k})`;
+  ctx.fillStyle = `rgba(4,7,12,${0.78 * k})`;
   ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+
+  // 方案 A「月影」极简结算卡片
+  const cardX = 80;
+  const cardY = 380 - (1 - k) * 18;
+  const cardW = VIEW.w - 160;
+  const cardH = r.optimal !== null ? 630 : 614;
+  roundRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fillStyle = 'rgba(14, 22, 36, 0.94)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232, 205, 155, 0.24)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const y = 470 - (1 - k) * 24;
 
-  ctx.fillStyle = 'rgba(248,244,236,0.96)';
-  ctx.font = `500 70px ${FONT_TITLE}`;
-  ctx.fillText('影子落位', VIEW.w / 2, y);
+  // 诗意宋体标题
+  ctx.fillStyle = '#F4ECE0';
+  ctx.font = `600 54px ${FONT_TITLE}`;
+  ctx.fillText(last ? '万象归光 · 圆满' : '光落成章', VIEW.w / 2, cardY + 86);
 
-  ctx.fillStyle = `rgba(${COOL},0.7)`;
-  ctx.font = `500 26px ${FONT_UI}`;
-  ctx.fillText(`用时 ${fmtT(r.time)}${r.newRecord ? ' · 新纪录' : ''}`, VIEW.w / 2, y + 64);
+  // 1px 细金线
+  ctx.fillStyle = '#EFCC86';
+  ctx.fillRect(VIEW.w / 2 - 34, cardY + 132, 68, 1.5);
 
+  // 副行：关号 · 关名（不展示用时 / 稳态保持 3 秒）
+  ctx.fillStyle = '#9EB0C7';
+  ctx.font = `500 25px ${FONT_UI}`;
+  ctx.fillText(`第 ${r.levelNo} 关 · ${r.levelName}`, VIEW.w / 2, cardY + 178);
+
+  // 仅在重玩刷新个人最佳成绩时显示极简「✦ 新纪录」
+  if (r.newRecord) {
+    ctx.fillStyle = '#7CF0C4';
+    ctx.font = `600 22px ${FONT_UI}`;
+    ctx.fillText('✦ 新纪录', VIEW.w / 2, cardY + 226);
+  }
+
+  // 经典距离挑战关保留极简距离对比
   if (r.optimal !== null) {
-    const dy = y + 130;
-    ctx.font = `400 21px ${FONT_UI}`;
+    const dy = cardY + (r.newRecord ? 260 : 230);
+    ctx.font = `400 20px ${FONT_UI}`;
     const rows = [
       ['本局移动', `${r.distance.toFixed(0)} px`, r.newDistRecord],
-      ['个人最短', `${r.personal.toFixed(0)} px`, false],
       ['参考距离', `${r.optimal.toFixed(0)} px`, false],
     ];
     rows.forEach(([label, val, hot], i) => {
-      const yy = dy + i * 34;
+      const yy = dy + i * 32;
       ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(150,165,190,0.66)';
-      ctx.fillText(label, 236, yy);
+      ctx.fillStyle = '#6E8199';
+      ctx.fillText(label, 210, yy);
       ctx.textAlign = 'right';
-      ctx.fillStyle = hot ? `rgba(${COOL},0.95)` : i === 2 ? `rgba(${COOL},0.8)` : 'rgba(226,236,250,0.85)';
-      ctx.fillText(val, 484, yy);
+      ctx.fillStyle = hot ? '#7CF0C4' : '#F4ECE0';
+      ctx.fillText(val, 510, yy);
     });
   }
 
-  const last = g.levelIndex >= LEVELS.length - 1;
-  pill(ctx, g.ui.next, { active: true, label: last ? '回到首页' : '下一关' });
-  pill(ctx, g.ui.again, { label: '重玩本关' });
-  pill(ctx, g.ui.share, { label: '生成分享卡片' });
+  // 琥珀金主 CTA
+  const nr = g.ui.next;
+  ctx.save();
+  roundRect(ctx, nr.x, nr.y, nr.w, nr.h, 26);
+  ctx.fillStyle = '#EFCC86';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 238, 198, 0.55)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#141923';
+  ctx.font = `700 26px ${FONT_UI}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(last ? '回到首页' : '下一关', nr.x + nr.w / 2, nr.y + nr.h / 2 + 1);
+  ctx.restore();
 
-  if (last) {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(200,212,230,0.5)';
-    ctx.font = `400 18px ${FONT_UI}`;
-    ctx.fillText(`全部 ${LEVELS.length} 关 · 累计 ${fmtT(g.totalTime)}`, VIEW.w / 2, 700);
-  }
+  // 次级双列按钮：重玩本关 | 选关
+  pill(ctx, g.ui.again, { label: '重玩本关' });
+  pill(ctx, g.ui.winLevels, { label: '选关' });
+  pill(ctx, g.ui.share, { label: '分享卡片' });
   ctx.restore();
 }
 
@@ -1298,6 +1437,36 @@ function drawHintPanel(ctx, g, time) {
   ctx.fillStyle = 'rgba(248,244,236,0.96)';
   ctx.font = `500 44px ${FONT_TITLE}`;
   ctx.fillText('提示', VIEW.w / 2, 372);
+  if (g.mode === 'beam') {
+    ctx.fillStyle = 'rgba(160,175,198,0.65)';
+    ctx.font = `400 19px ${FONT_UI}`;
+    ctx.fillText('逐级给出：解题思路 → 推荐落点', VIEW.w / 2, 416);
+    const beamTitles = ['① 查看思路提示', '② 显示目标落点'];
+    for (let i = 0; i < 2; i++) {
+      const row = g.hintRow(i);
+      const unlocked = i === 0 ? g.hintTier >= 1 : !!(g.beam && g.beam.hintRings);
+      roundRect(ctx, row.x, row.y, row.w, row.h, 16);
+      ctx.fillStyle = unlocked ? `rgba(${COOL},0.10)` : 'rgba(255,255,255,0.04)';
+      ctx.fill();
+      ctx.strokeStyle = unlocked ? `rgba(${COOL},0.45)` : 'rgba(255,255,255,0.09)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = unlocked ? `rgba(${COOL},0.95)` : 'rgba(220,230,244,0.85)';
+      ctx.font = `500 22px ${FONT_UI}`;
+      ctx.fillText(beamTitles[i], row.x + 24, row.y + row.h / 2);
+
+      ctx.textAlign = 'right';
+      ctx.font = `400 18px ${FONT_UI}`;
+      ctx.fillStyle = unlocked ? `rgba(${COOL},0.65)` : 'rgba(200,212,230,0.55)';
+      ctx.fillText(unlocked ? '已开启' : '免费', row.x + row.w - 24, row.y + row.h / 2);
+    }
+    pill(ctx, g.ui.close, { label: '关闭' });
+    ctx.restore();
+    return;
+  }
+
   ctx.fillStyle = 'rgba(160,175,198,0.6)';
   ctx.font = `400 19px ${FONT_UI}`;
   ctx.fillText('逐级给出：方向 → 关键物体 → 具体位置', VIEW.w / 2, 416);
@@ -1647,39 +1816,39 @@ function drawSkins(ctx, g, time) {
 /* ---------------- 主绘制 ---------------- */
 
 export function draw(ctx, g, time) {
-  if (g.mode === 'beam') {
-    drawBeam(ctx, g, time);
-    return;
-  }
-
   // ---- 背景层：cover 铺满整个窗口（含信箱区），消除上下黑条 ----
   drawFullBleed(ctx, g, time);
 
-  // ---- 玩法层：整体顺时针 90°，铺进上方玩法带 ----
+  // ---- 玩法层 ----
   if (g.phase !== 'title' && g.phase !== 'levels') {
-    const M = sceneMatrix(g.sceneLayout, g.sceneDir || 'cw');
-    ctx.save();
-    ctx.transform(M.a, M.b, M.c, M.d, M.e, M.f);
-    if (g.wallR) drawWallPanel(ctx, g, g.wallR, g.bandsR, 'r');
-    if (g.wallL) drawWallPanel(ctx, g, g.wallL, g.bandsL, 'l');
-    if (quality.tier.beams) drawBeams(ctx, g, time);
-    drawBlocks(ctx, g);
-    drawMovers(ctx, g, time);
-    drawLights(ctx, g, time);
-    drawCrystals(ctx, g, time);
-    ctx.restore();
+    if (g.mode === 'beam' && g.beam) {
+      drawBeamPlayfield(ctx, g.beam, time);
+    } else {
+      const M = sceneMatrix(g.sceneLayout, g.sceneDir || 'cw');
+      ctx.save();
+      ctx.transform(M.a, M.b, M.c, M.d, M.e, M.f);
+      if (g.wallR) drawWallPanel(ctx, g, g.wallR, g.bandsR, 'r');
+      if (g.wallL) drawWallPanel(ctx, g, g.wallL, g.bandsL, 'l');
+      if (quality.tier.beams) drawBeams(ctx, g, time);
+      drawBlocks(ctx, g);
+      drawMovers(ctx, g, time);
+      drawLights(ctx, g, time);
+      drawCrystals(ctx, g, time);
+      ctx.restore();
+    }
   }
 
   if (g.phase === 'title') drawTitle(ctx, g, time);
   else if (g.phase === 'levels') drawLevels(ctx, g, time);
   else {
     drawHud(ctx, g, time);
+    if (g.phase === 'play' && g.mode !== 'beam') drawClassicTutorial(ctx, g, time);
     if (g.removeMode) drawRemoveUI(ctx, g, time);
     if (g.phase === 'win') drawWin(ctx, g, time);
   }
 
-  if (g.phase === 'play') drawLightBadges(ctx, g, time);
-  if (g.nudge && nudgeVisible(g.nudge, g.t) && g.phase === 'play') drawNudge(ctx, g, time);
+  if (g.phase === 'play' && g.mode !== 'beam') drawLightBadges(ctx, g, time);
+  if (g.nudge && nudgeVisible(g.nudge, g.t) && g.phase === 'play' && g.mode !== 'beam') drawNudge(ctx, g, time);
 
   drawToast(ctx, g, time);
   if (g.modal === 'skins') drawSkins(ctx, g, time);

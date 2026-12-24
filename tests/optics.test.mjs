@@ -7,6 +7,7 @@ import {
   applyFilter,
   acceptsColor,
   clampAngle,
+  colorRgb,
   mixColors,
   prismChildren,
   rayCircle,
@@ -42,6 +43,14 @@ ok(acceptsColor({ requiredColor: COLOR.BLUE }, COLOR.BLUE), '蓝水晶接受蓝�
 ok(!acceptsColor({ requiredColor: COLOR.BLUE }, COLOR.WHITE), '蓝水晶不接受白光');
 ok(acceptsColor({ requiredColor: COLOR.WHITE, acceptAny: true }, COLOR.RED), '白色通用水晶接受任意色');
 ok(!acceptsColor({ requiredColor: COLOR.WHITE, acceptAny: false }, COLOR.RED), '纯白圣晶不接受单色');
+{
+  const [gr, gg, gb] = colorRgb(COLOR.GREEN);
+  const [pr, pg, pb] = colorRgb(COLOR.PURPLE);
+  const [or, og, ob] = colorRgb(COLOR.ORANGE);
+  ok(gg > gr + 80 && gg > gb + 40, `绿光视觉 RGB 鲜明不发灰 (${gr},${gg},${gb})`);
+  ok(pr > pg + 40 && pb > pg + 80, `紫光视觉 RGB 鲜明 (${pr},${pg},${pb})`);
+  ok(or > og + 60 && og > ob + 60, `橙光视觉 RGB 鲜明 (${or},${og},${ob})`);
+}
 
 console.log('\n[2] 射线与圆 / 反射');
 ok(near(rayCircle({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 10, y: 0 }, 2), 8), '正面命中距离 8');
@@ -128,6 +137,25 @@ console.log('\n[8] 软磁吸 / 角度夹紧');
   ok(!miss.snapped, '超出半径不吸附');
   ok(clampAngle(-90, [-60, 60]) === -60, '扇区夹紧');
   ok(clampAngle(170, [150, -150]) === 170, '跨 ±180 的扇区保持原角');
+}
+
+console.log('\n[9] 3 次棱镜接力折射');
+{
+  const scene = {
+    lights: [{ id: 'l0', x: 130, y: 960, angle: -90, color: COLOR.WHITE }],
+    blocks: [],
+    prisms: [
+      { id: 'p0', kind: 'reflect90', x: 130, y: 360, angle: -45, r: 30 },
+      { id: 'p1', kind: 'reflect90', x: 590, y: 360, angle: 45, r: 30 },
+      { id: 'p2', kind: 'reflect90', x: 590, y: 740, angle: 135, r: 30 },
+    ],
+    filters: [],
+    combiners: [],
+    gates: [],
+    crystals: [{ id: 'c0', x: 360, y: 740, r: 28, requiredColor: COLOR.WHITE, acceptAny: true }],
+  };
+  const r = traceScene(scene);
+  ok(r.allLit && r.rays.filter((s) => s.kind === 'beam').length >= 4, '3 颗 90° 棱镜完成 3 次接力折反点亮水晶');
 }
 
 console.log(`\n✅ optics: ${n} 项通过`);

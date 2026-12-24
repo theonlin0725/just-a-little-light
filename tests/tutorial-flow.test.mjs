@@ -54,10 +54,18 @@ console.log('\n[1] 四步依次推进');
   ok(r.changed && r.done && st.done, '全亮后引导完成');
 }
 
-console.log('\n[2] 数组条件与函数条件');
+console.log('\n[2] 数组条件、OR 条件与函数条件');
 {
   ok(evaluateCondition(['allLit', 'hold:3'], { allLit: true, hold: 3 }, null), '数组条件全部满足');
   ok(!evaluateCondition(['allLit', 'hold:3'], { allLit: true, hold: 2.9 }, null), '数组条件缺一不可');
+  ok(
+    evaluateCondition('any:inZone:p0:z0|allLit', { positions: { p0: { x: 999, y: 999 } }, allLit: true }, { dashedZones: [{ id: 'z0', x: 0, y: 0, r: 10 }] }),
+    'any: OR 条件在直接全亮时也能推进防卡死'
+  );
+  ok(
+    !evaluateCondition('any:inZone:p0:z0|allLit', { positions: { p0: { x: 999, y: 999 } }, allLit: false }, { dashedZones: [{ id: 'z0', x: 0, y: 0, r: 10 }] }),
+    'any: OR 条件全不满足返回 false'
+  );
   ok(evaluateCondition((ctx) => ctx.ok, { ok: true }, null), '函数条件');
   ok(!evaluateCondition('unknown', {}, null), '未知条件返回 false');
 }

@@ -10,6 +10,7 @@ import { plat } from './platform.js';
 import { createNudgeState, stepAttempt, showNudge, dismissNudge, nudgeVisible, resetRun, resetLevel } from './nudge.js';
 import { inBand, screenToScene, sceneToScreen, screenDirToScene, resolveDir, computeSceneLayout } from './layout.js';
 import { BeamSession } from './beam-game.js';
+import { createTutorialState, stepTutorial, tutorialView } from './tutorial-flow.js';
 
 const SAVE_KEY = 'projection.save.v3';
 const OLD_KEYS = ['projection.save.v2', 'projection.save.v1'];
@@ -75,8 +76,10 @@ export class Game {
   constructor() {
     this.save = loadSave();
     this.phase = 'title'; // title | levels | play | win
-    this.mode = 'classic'; // classic | beam（V2 光学试玩）
+    this.mode = 'classic'; // classic | beam（按当前关卡 mode 分发）
     this.beam = null;
+    this.beamHintText = '';
+    this.classicTut = null;
     this.modal = null; // null | 'hint' | 'ad' | 'share' | 'skins'
     this.skin = skinById(this.save.skins.equipped);
     this.removed = new Set(); // 'b0' 静态 / 'm1' 移动，只对当前这局有效
@@ -153,6 +156,15 @@ export class Game {
     this.teach = mechanismForLevel(level.id);
     this.teachBasic = isBasicTutorial(level.id);
     this.teachDual = teachesDualLight(level.id);
+    // 第 1 关经典互动引导（矢量幽灵手 + 呼吸虚线目标圈 + 2 步 Toast，不锁操作）
+    this.classicTut = level.id === 1 && level.mode !== 'beam'
+      ? createTutorialState({
+          steps: [
+            { toast: '拖动光源，照亮水晶', completeWhen: 'allLit' },
+            { toast: '稳住 3 秒即可通关', completeWhen: `hold:${HOLD_TIME}` },
+          ],
+        })
+      : null;
     this.removed = new Set();
     this.removeMode = false;
     this.removeSel = null;
@@ -170,58 +182,121 @@ export class Game {
   }
 
   startLevel(i, { resetTime = false } = {}) {
-    this.levelIndex = i;
-    this.buildLevel(LEVELS[i]);
+    const idx = Math.max(0, Math.min(LEVELS.length - 1, i | 0));
+    const lv = LEVELS[idx];
+    this.levelIndex = idx;
+    this.level = lv;
+    this.clearTransient();
+    this.hint = null;
+    this.hintTier = 0;
+    this.beamHintText = '';
+    this.result = null;
+    this.holdTime = 0;
+    this.levelTime = 0;
+    this.distance = 0;
+    if (resetTime) this.totalTime = 0;
+
+    if (lv.mode === 'beam') {
+      this.mode = 'beam';
+      this.classicTut = null;
+      this.teach = null;
+      this.teachBasic = false;
+      this.teachDual = false;
+      this.crystals = (lv.crystals || []).map((c) => ({
+        x: c.x, y: c.y, def: c, lit: false, glow: 0, flash: 0, seenBy: [], rayEnds: [],
+      }));
+      this.lights = (lv.lights || []).map((l) => ({ pos: { x: l.x, y: l.y }, target: { x: l.x, y: l.y }, goal: { x: l.x, y: l.y } }));
+      this.movers = [];
+      this.beam = new BeamSession({
+        levels: [lv],
+        start: 0,
+        embedded: true,
+        theme: 'a',
+        onWin: (info) => this.winFromBeam(info),
+        onEvent: (type, detail) => this.handleBeamEvent(type, detail),
+      });
+      this.phase = 'play';
+      this.fade = 1;
+      this.shake = 0;
+      sfx.stopHold();
+      return;
+    }
+
+    this.mode = 'classic';
+    this.beam = null;
+    this.buildLevel(lv);
     this.clearTransient();
     this.phase = 'play';
     this.fade = 1;
     this.shake = 0;
-    if (resetTime) this.totalTime = 0;
     this.refresh();
+  }
+
+  handleBeamEvent(type, detail) {
+    if (type === 'pickup') sfx.pickup();
+    else if (type === 'snap') {
+      sfx.snap();
+      plat.vibrateShort();
+    } else if (type === 'gateOpen') {
+      sfx.gateOpen();
+      plat.vibrateShort();
+    } else if (type === 'gateClose') sfx.gateClose();
+    else if (type === 'crystalLit') sfx.chime((detail && detail.index) || 0);
+    else if (type === 'holdTick') sfx.setHold((detail && detail.ratio) || 0);
+    else if (type === 'holdBreak' || type === 'restart' || type === 'exit' || type === 'selectOpen') sfx.stopHold();
+    else if (type === 'absorb') sfx.absorb();
+    else if (type === 'fail') {
+      sfx.stopHold();
+      sfx.fail();
+    }
   }
 
   restart() {
     resetRun(this.nudge);
     this.totalTime = Math.max(0, this.totalTime - this.levelTime);
-    this.buildLevel(LEVELS[this.levelIndex]);
-    // buildLevel 会清掉 result；结算页点重玩时必须回到合法 play 状态，
-    // 否则下一帧 drawWin 会读到 result=null
-    this.clearTransient();
-    this.phase = 'play';
+    this.startLevel(this.levelIndex);
     this.fade = 0.7;
   }
 
-  /** 进入 V2 光学试玩：不改动经典 60 关的进度与存档 */
-  startBeamDemo(index = 0) {
-    this.mode = 'beam';
-    this.phase = 'play';
-    this.modal = null;
+  winFromBeam(info) {
+    const lv = this.level;
+    this.levelTime = (info && typeof info.time === 'number') ? info.time : (this.beam ? this.beam.elapsed : 0);
+    this.totalTime += this.levelTime;
+    this.holdTime = HOLD_TIME;
+    this.phase = 'win';
+    this.winAt = this.t;
+    this.shake = 1;
     this.dragging = false;
-    this.pressedBtn = null;
-    this.hoverBtn = null;
-    this.removeMode = false;
-    this.hint = null;
-    this.result = null;
-    this.beam = new BeamSession({
-      start: index,
-      onExit: () => this.exitBeamDemo(),
-      onWin: () => sfx.win(),
-    });
-    this.fade = 1;
-    sfx.unlock();
-  }
+    this.modal = null;
+    sfx.stopHold();
+    sfx.win();
 
-  exitBeamDemo() {
-    this.mode = 'classic';
-    this.beam = null;
-    this.phase = 'title';
-    this.dragging = false;
-    this.pressedBtn = null;
-    this.hoverBtn = null;
-    this.modal = null;
-    this.result = null;
-    this.buildLevel(this.attractLevel);
-    this.fade = 1;
+    const id = lv.id || this.levelIndex + 1;
+    const prev = this.save.best[id] || {};
+    const hadPrev = prev.time !== undefined;
+    const newRecord = hadPrev && this.levelTime < prev.time - 0.01;
+    const bestTime = newRecord || !hadPrev ? this.levelTime : prev.time;
+    const stars = (info && info.stars) || 3;
+    this.save.best[id] = {
+      time: bestTime,
+      stars: Math.max(prev.stars || 0, stars),
+    };
+    this.result = {
+      levelNo: this.levelIndex + 1,
+      levelName: lv.name,
+      mode: 'beam',
+      time: this.levelTime,
+      distance: 0,
+      optimal: null,
+      personal: 0,
+      newRecord,
+      newDistRecord: false,
+      stars,
+      last: this.levelIndex >= LEVELS.length - 1,
+    };
+    const nxt = this.levelIndex + 1;
+    if (nxt < LEVELS.length && nxt > this.save.unlocked) this.save.unlocked = nxt;
+    persist(this.save);
   }
 
   /** 进入新一局前必须清掉的输入/弹窗瞬态（不依赖调用者碰巧清理） */
@@ -237,10 +312,6 @@ export class Game {
   }
 
   next() {
-    if (this.mode === 'beam') {
-      if (this.beam) this.beam.next();
-      return;
-    }
     const n = this.levelIndex + 1;
     if (n < LEVELS.length) this.startLevel(n);
     else this.goHome(); // 末关按钮文案是"回到首页"，行为必须一致
@@ -255,13 +326,13 @@ export class Game {
     this.hidden = !!v;
     if (v) {
       this.dragging = false;
+      sfx.stopHold();
       if (this.beam) this.beam.pointerUp();
     }
   }
 
   /** 是否有全屏界面挡着关卡 */
   get paused() {
-    if (this.mode === 'beam') return !!this.hidden;
     return (
       this.hidden ||
       this.phase === 'levels' ||
@@ -279,15 +350,22 @@ export class Game {
     this.fade = Math.max(0, this.fade - dt * 2.2);
     this.shake = Math.max(0, this.shake - dt * 3);
 
-    if (this.mode === 'beam') {
-      if (!this.hidden && this.beam) this.beam.update(dt);
-      return;
-    }
-
     // 面板（广告 / 皮肤 / 提示 / 分享）和选关界面打开时冻结关卡：
     // 不走路、不计时、不累计保持时间，关掉之后也不会因为时间跳变直接通关
     if (this.paused) {
       sfx.stopHold(); // 面板/后台期间不留幽灵声
+      return;
+    }
+
+    if (this.mode === 'beam') {
+      if (this.phase === 'play' && this.beam) {
+        this.beam.update(dt);
+        if (this.beam && this.beam.result) {
+          this.holdTime = this.beam.hold;
+          this.levelTime = this.beam.elapsed;
+          this.allLit = this.beam.result.allLit;
+        }
+      }
       return;
     }
 
@@ -341,6 +419,9 @@ export class Game {
         if (this.holdTime > 0.15) sfx.holdBreak();
         this.holdTime = 0;
         sfx.stopHold();
+      }
+      if (this.classicTut) {
+        stepTutorial(this.classicTut, { allLit, hold: this.holdTime });
       }
       // 读秒失败计数与灯泡引导
       stepAttempt(this.nudge, {
@@ -427,7 +508,9 @@ export class Game {
 
     const id = this.level.id || this.levelIndex + 1;
     const prev = this.save.best[id] || {};
-    const newTime = prev.time === undefined || this.levelTime < prev.time;
+    const hadPrev = prev.time !== undefined;
+    const newTime = !hadPrev || this.levelTime < prev.time;
+    const newRecord = hadPrev && this.levelTime < prev.time - 0.01;
     const newDist = prev.dist === undefined || this.distance < prev.dist;
     this.save.best[id] = {
       time: newTime ? this.levelTime : prev.time,
@@ -436,12 +519,14 @@ export class Game {
     this.result = {
       levelNo: this.levelIndex + 1,
       levelName: this.level.name,
+      mode: 'classic',
       time: this.levelTime,
       distance: this.distance,
       optimal: this.level.distance ? this.level.distance.optimal : null,
       personal: this.save.best[id].dist,
-      newRecord: newTime,
-      newDistRecord: newDist,
+      newRecord,
+      newDistRecord: hadPrev && newDist,
+      last: this.levelIndex >= LEVELS.length - 1,
     };
     const nxt = this.levelIndex + 1;
     if (nxt < LEVELS.length && nxt > this.save.unlocked) this.save.unlocked = nxt;
@@ -623,14 +708,10 @@ export class Game {
 
   /** 底栏五个动作的唯一切入口（点击与无障碍按钮都走这里） */
   activate(id) {
-    if (this.mode === 'beam') {
-      if (id === 'restart') this.beam && this.beam.restart();
-      else if (id === 'home') this.exitBeamDemo();
-      return;
-    }
     if (id === 'hint') {
       if (this.phase === 'play') {
         dismissNudge(this.nudge); // 玩家已经去看灯泡了
+        if (this.beam) this.beam.pointerUp();
         this.modal = 'hint';
       }
     } else if (id === 'restart') {
@@ -740,10 +821,11 @@ export class Game {
 
   /** 返回首页：清干净拖动 / 计时 / 遮罩，但保留存档 */
   goHome() {
-    if (this.mode === 'beam') {
-      this.exitBeamDemo();
-      return;
-    }
+    sfx.stopHold();
+    this.mode = 'classic';
+    this.beam = null;
+    this.beamHintText = '';
+    this.classicTut = null;
     this.dragging = false;
     this.removeMode = false;
     this.removeSel = null;
@@ -795,10 +877,6 @@ export class Game {
   /* ---------------- 输入 ---------------- */
 
   pointerDown(x, y) {
-    if (this.mode === 'beam') {
-      if (this.beam) this.beam.pointerDown(x, y);
-      return;
-    }
     if (this.modal === 'ad') return;
 
     if (this.modal === 'share') {
@@ -819,6 +897,24 @@ export class Game {
     }
 
     if (this.modal === 'hint') {
+      if (this.mode === 'beam' && this.beam) {
+        if (this.inRect(this.hintRow(0), x, y)) {
+          this.beamHintText = this.level.hint || '拖动光学元件，使光路照亮全部水晶并稳住 3 秒。';
+          this.beam.showFeedback(this.beamHintText, 4.5);
+          this.hintTier = Math.max(this.hintTier, 1);
+          this.modal = null;
+          sfx.hint();
+        } else if (this.inRect(this.hintRow(1), x, y)) {
+          this.beam.hintRings = true;
+          this.hintTier = Math.max(this.hintTier, 2);
+          this.modal = null;
+          sfx.hint();
+          this.toast('已高亮推荐落点');
+        } else if (this.inRect(this.ui.close, x, y)) {
+          this.modal = null;
+        }
+        return;
+      }
       if (this.inRect(this.hintRow(0), x, y)) this.requestHint(1);
       else if (this.inRect(this.hintRow(1), x, y)) this.enterRemoveMode();
       else if (this.inRect(this.hintRow(2), x, y)) this.requestHint(3);
@@ -853,9 +949,6 @@ export class Game {
       } else if (this.inRect(this.ui.skins, x, y)) {
         sfx.unlock();
         this.modal = 'skins';
-      } else if (this.inRect(this.ui.beam, x, y)) {
-        sfx.unlock();
-        this.startBeamDemo();
       } else if (this.inRect(this.ui.audioBgm, x, y)) {
         this.toggleAudio('bgm');
       } else if (this.inRect(this.ui.audioSfx, x, y)) {
@@ -867,6 +960,7 @@ export class Game {
     if (this.phase === 'win') {
       if (this.hitNext(x, y)) this.next();
       else if (this.hitAgain(x, y)) this.restart();
+      else if (this.inRect(this.ui.winLevels, x, y)) this.openLevels();
       else if (this.hitShare(x, y)) this.openShare();
       return;
     }
@@ -896,6 +990,11 @@ export class Game {
       return;
     }
 
+    if (this.mode === 'beam') {
+      if (this.beam && !this.modal) this.beam.pointerDown(x, y);
+      return;
+    }
+
     if (!inBand({ x, y }, this.sceneLayout)) return; // 点在玩法带之外：不开始拖拽
     sfx.unlock();
     const sp = screenToScene({ x, y }, this.sceneLayout, this.sceneDir);
@@ -916,7 +1015,7 @@ export class Game {
 
   pointerMove(x, y) {
     if (this.mode === 'beam') {
-      if (this.beam) this.beam.pointerMove(x, y);
+      if (this.phase === 'play' && !this.modal && this.beam) this.beam.pointerMove(x, y);
       return;
     }
     if (!this.dragging || this.phase !== 'play' || this.modal || this.removeMode) return;
@@ -972,21 +1071,22 @@ export class Game {
 
   get ui() {
     return {
-      start: { x: 250, y: 690, w: 220, h: 78 },
-      levels: { x: 250, y: 786, w: 220, h: 56 },
-      skins: { x: 250, y: 862, w: 220, h: 56 },
-      beam: { x: 250, y: 926, w: 220, h: 56 },
-      audioBgm: { x: 128, y: 998, w: 212, h: 54 },
-      audioSfx: { x: 380, y: 998, w: 212, h: 54 },
-      // 底栏五个图标（见 bottomBar），这里不再保留文字按钮矩形
+      start: { x: 240, y: 700, w: 240, h: 80 },
+      levels: { x: 240, y: 802, w: 240, h: 58 },
+      skins: { x: 240, y: 880, w: 240, h: 58 },
+      audioBgm: { x: 128, y: 974, w: 212, h: 54 },
+      audioSfx: { x: 380, y: 974, w: 212, h: 54 },
+      // 底栏五个图标（见 bottomBar）
       back: { x: 172, y: 1090, w: 180, h: 56 },
       skinClose: { x: 250, y: 830, w: 220, h: 56 },
       skinBtn: { x: 372, y: 1090, w: 180, h: 56 },
       removeOk: { x: 180, y: 1002, w: 360, h: 64 },
       removeCancel: { x: 250, y: 1078, w: 220, h: 56 },
-      next: { x: 186, y: 742, w: 348, h: 82 },
-      again: { x: 250, y: 844, w: 220, h: 56 },
-      share: { x: 250, y: 916, w: 220, h: 56 },
+      // 统一极简结算页按钮：主 CTA + 双列次级（重玩本关 | 选关）+ 分享卡片
+      next: { x: 136, y: 718, w: 448, h: 84 },
+      again: { x: 136, y: 822, w: 214, h: 68 },
+      winLevels: { x: 370, y: 822, w: 214, h: 68 },
+      share: { x: 240, y: 912, w: 240, h: 58 },
       saveImg: { x: 190, y: 980, w: 340, h: 62 },
       close: { x: 250, y: 1058, w: 220, h: 56 },
     };

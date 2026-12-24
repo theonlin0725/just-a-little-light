@@ -62,6 +62,67 @@ ok(info.buildId && gameJs.includes(info.buildId), `包内自报 buildId 与 buil
 ok(info.qa === false, '正式包不含 QA 调试入口');
 ok(!/unlockAll|jumpTo|grantSkin/.test(gameJs), '正式包没有跳关/解锁/模拟奖励代码');
 
+// 如存在 wechat-v2-demo/，同步做静态校验，防止 AppID 被小程序测试号覆写或产物过期
+const DEMO_OUT = path.join(ROOT, 'wechat-v2-demo');
+let hasDemo = false;
+try {
+  hasDemo = (await stat(DEMO_OUT)).isDirectory();
+} catch {
+  hasDemo = false;
+}
+
+if (hasDemo) {
+  console.log('\n--- wechat-v2-demo/ 校验 ---');
+  let demoFilesOk = true;
+  for (const f of files) {
+    try {
+      const st = await stat(path.join(DEMO_OUT, f));
+      ok(st.isFile() && st.size > 0, `demo/${f} 存在 (${(st.size / 1024).toFixed(1)} KB)`);
+    } catch {
+      ok(false, `demo/${f} 缺失`);
+      demoFilesOk = false;
+    }
+  }
+  if (demoFilesOk) {
+    const demoGameJs = await readFile(path.join(DEMO_OUT, 'game.js'), 'utf8');
+    const demoGameJson = JSON.parse(await readFile(path.join(DEMO_OUT, 'game.json'), 'utf8'));
+    const demoProjectJson = JSON.parse(await readFile(path.join(DEMO_OUT, 'project.config.json'), 'utf8'));
+    const demoInfo = JSON.parse(await readFile(path.join(DEMO_OUT, 'build-info.json'), 'utf8'));
+    const expectedDemoAppId = demoInfo.appid || 'touristappid';
+
+    ok(demoGameJson.deviceOrientation === 'portrait', 'demo/game.json 竖屏');
+    ok(demoProjectJson.compileType === 'game', 'demo/project.config.json 是小游戏工程 (compileType=game)');
+    ok(
+      typeof demoProjectJson.libVersion === 'string' && demoProjectJson.libVersion.length > 0,
+      `demo 基础库 ${demoProjectJson.libVersion}`
+    );
+    ok(
+      demoProjectJson.appid === expectedDemoAppId,
+      `demo/project.config.json appid 与 build-info 一致 (${demoProjectJson.appid})`
+    );
+    ok(demoInfo.defaultMode === 'classic', `demo 默认启动模式为统一主线 classic (${demoInfo.defaultMode})`);
+    ok(demoInfo.qa === false, 'demo 不含 QA 调试入口');
+
+    let demoParseOk = true;
+    try {
+      // eslint-disable-next-line no-new-func
+      new Function(demoGameJs);
+    } catch (e) {
+      demoParseOk = false;
+      console.log('  demo 解析错误:', e.message);
+    }
+    ok(demoParseOk, 'demo/game.js 可被解析');
+
+    const demoKb = Buffer.byteLength(demoGameJs) / 1024;
+    ok(demoKb < 4096, `demo 主包 ${demoKb.toFixed(1)} KB < 4 MB（无需分包）`);
+    ok(demoInfo.buildId && demoGameJs.includes(demoInfo.buildId), `demo 包内自报 buildId 与 build-info 一致 (${demoInfo.buildId})`);
+    {
+      const demoReal = createHash('sha256').update(Buffer.from(demoGameJs, 'utf8')).digest('hex');
+      ok(demoInfo.sha256 === demoReal, `demo build-info 的 sha256 与最终产物一致 (${demoReal.slice(0, 12)}…)`);
+    }
+  }
+}
+
 console.log(`\n${fail ? `✗ ${fail} 项未通过` : '✓ 微信包静态检查全部通过'}`);
 console.log(`  appid    ${info.appid || '(未配置)'}`);
 console.log(`  adUnitId ${info.adUnitId || '(未配置)'}`);

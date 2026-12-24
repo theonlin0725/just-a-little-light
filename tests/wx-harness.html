@@ -236,8 +236,8 @@ window.addEventListener('unhandledrejection', (e) => {
     wx.__fire('show', {});
     ok(game.hidden === false, '回前台恢复');
 
-    // 广告位为空时：不创建实例，直接回到游戏
-    game.startLevel(24);
+    // 广告位为空时：不创建实例，直接回到游戏（选经典高难度关 Lv 13，tier=3）
+    game.startLevel(12);
     game.hintTier = 0;
     game.startAd(() => { game.__rewarded0 = true; });
     await wait(60);
@@ -303,15 +303,27 @@ window.addEventListener('unhandledrejection', (e) => {
     ok(!!raw && raw.includes('azure'), `存档写入 wx 存储（${Object.keys(wx.__store).join(',') || '空'}）`);
     ok(game.skin.id === 'azure', '切换皮肤后立即生效');
 
-    // V2 光学试玩：入口、3 秒保持、返回经典首页
-    game.startBeamDemo(0);
-    ok(game.mode === 'beam' && game.phase === 'play', '微信端可进入光学试玩');
+    // 主线 60 关统一融合验证：无独立 V2 按钮、第 20 关初折 / 第 49 关虹现合紫 / 统一底栏 & 统一主存档
+    ok(!game.ui.beam, '微信端首页无独立 V2 按钮');
+    game.save.unlocked = 59;
+    game.startLevel(19);
+    ok(game.mode === 'beam' && game.phase === 'play' && game.beam && game.beam.theme === 'a', '微信端进入主线第 20 关（光学模式·方案 A 月影）');
     game.beam.place('p0', 360, 640);
     game.beam.started = true;
     for (let i = 0; i < 240; i++) game.update(1 / 60);
-    ok(game.beam.phase === 'win' && game.beam.hold >= 3, '微信端光学关保持 3 秒通关');
-    game.exitBeamDemo();
-    ok(game.mode === 'classic' && game.phase === 'title', '微信端从光学试玩返回经典首页');
+    ok(game.phase === 'win' && !!wx.__store['projection.save.v3'], '微信端光学第 20 关保持 3 秒通关并写入主存档');
+
+    game.startLevel(48);
+    ok(game.mode === 'beam' && game.level.name === '虹现合紫', '微信端进入主线第 49 关（虹现合紫）');
+    game.beam.place('p_disp', 360, 880);
+    game.beam.place('p_left', 239, 620);
+    game.beam.place('p_right', 481, 620);
+    game.beam.started = true;
+    for (let i = 0; i < 220; i++) game.update(1 / 60);
+    ok(game.phase === 'win', '微信端合光关合成紫光并保持 3 秒通关');
+
+    game.goHome();
+    ok(game.mode === 'classic' && game.phase === 'title', '微信端返回主线首页');
   }
 
   const pass = out.filter((l) => l.startsWith('PASS')).length;

@@ -1,9 +1,10 @@
 {
-  "appid": "touristappid",
-  "projectname": "就差一点光 V2 试玩",
+  "appid": "wxa2d0086126adf6fb",
+  "projectname": "就差一点光",
   "description": "就差一点光 · 光影解谜小游戏",
   "compileType": "game",
   "libVersion": "2.32.3",
+  "isGameTourist": false,
   "setting": {
     "urlCheck": false,
     "es6": false,

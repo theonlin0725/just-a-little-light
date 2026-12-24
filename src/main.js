@@ -79,7 +79,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') game.nudge(step, 0);
   else if (e.key === 'r' || e.key === 'R') game.activate('restart');
   else if (e.key === 'h' || e.key === 'H') game.activate('hint');
-  else if (e.key === 'Enter' && (game.phase === 'win' || (game.mode === 'beam' && game.beam && game.beam.phase === 'win'))) game.next();
+  else if (e.key === 'Enter' && game.phase === 'win') game.next();
   else return;
   e.preventDefault();
 });
@@ -124,11 +124,14 @@ document.addEventListener('visibilitychange', () => {
 resize();
 requestAnimationFrame(frame);
 
-// 调试入口：?level=4&light=150,660&nofade=1
+// 调试入口：?level=20&nofade=1（旧参数 ?beam=0..40 映射到 20..60）
 const q = new URLSearchParams(location.search);
 if (q.has('beam')) {
-  const i = Math.max(0, Number(q.get('beam')) || 0);
-  game.startBeamDemo(i);
+  const raw = q.get('beam');
+  if (raw !== '' && raw !== 'menu') {
+    const n = Math.max(0, Math.min(40, Number(raw) || 0));
+    game.startLevel(19 + n, { resetTime: true });
+  }
 }
 if (q.has('level')) {
   const i = Math.max(0, Math.min(LEVELS.length - 1, Number(q.get('level')) - 1));
@@ -201,15 +204,13 @@ function syncA11y() {
   const el = document.getElementById('a11y-status');
   if (!el) return;
   el.textContent =
-    game.mode === 'beam' && game.beam
-      ? `光学试玩，第 ${game.beam.index + 1} 关 ${game.beam.level.name}`
-      : game.modal === 'skins'
-        ? `光源皮肤面板，当前装备 ${game.skin.name}`
-        : game.phase === 'levels'
-          ? '选关界面'
-          : game.phase === 'play'
-            ? `第 ${game.levelIndex + 1} 关 ${game.level.name}`
-            : '首页';
+    game.modal === 'skins'
+      ? `光源皮肤面板，当前装备 ${game.skin.name}`
+      : game.phase === 'levels'
+        ? '选关界面'
+        : game.phase === 'play'
+          ? `第 ${game.levelIndex + 1} 关 ${game.level.name}`
+          : '首页';
 }
 setInterval(syncA11y, 500);
 

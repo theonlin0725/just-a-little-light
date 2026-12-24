@@ -12,7 +12,7 @@ const SHARED = [
   'content.js', 'ads.js', 'audio.js', 'skins.js', 'tutorial.js',
   'viewport.js', 'input-wx.js', 'loop.js', 'platform.js', 'qa-wx.js', 'main-wx.js',
   'optics.js', 'optics-scenes.js', 'gates.js', 'joystick.js', 'tutorial-flow.js',
-  'beam-game.js', 'beam-levels.js', 'beam-render.js',
+  'beam-game.js', 'beam-levels.js', 'campaign-beam-levels.js', 'beam-render.js', 'beam-themes.js', 'beam-fx.js', 'beam-surface.js',
 ];
 
 // 这些在微信小游戏里不存在或不可靠
@@ -53,12 +53,14 @@ for (const { re, why, scope } of checks) {
   ok(hits.length === 0, `${why}${hits.length ? ' → ' + hits.join(', ') : ''}`);
 }
 
-// 叠加模式必须经过 addMode()，不能直接写死 'lighter'
-{
-  const src = readFileSync(dir + 'render.js', 'utf8');
+// 叠加模式必须经过 addMode()，不能直接写死 'lighter'；也不能直接调原生 ctx.roundRect
+for (const fname of ['render.js', 'beam-render.js', 'beam-surface.js']) {
+  const src = readFileSync(dir + fname, 'utf8');
   const direct = src.split('\n').filter((l) => /globalCompositeOperation\s*=\s*'lighter'/.test(l));
-  ok(direct.length === 0, `render.js 没有直接使用 'lighter'（${direct.length} 处）`);
-  ok(/addMode\s*\(\)/.test(src), '叠加模式统一走 addMode()');
+  ok(direct.length === 0, `${fname} 没有直接使用 'lighter'（${direct.length} 处）`);
+  ok(/addMode\s*\(/.test(src), `${fname} 叠加模式统一走 addMode()`);
+  const nativeRoundRect = src.split('\n').filter((l) => !l.trim().startsWith('//') && /\.roundRect\s*\(/.test(l));
+  ok(nativeRoundRect.length === 0, `${fname} 没有调用原生 ctx.roundRect()（${nativeRoundRect.length} 处）`);
 }
 
 console.log(`\n${fail ? '❌' : '✅'} 通过 ${pass} 项，失败 ${fail} 项`);

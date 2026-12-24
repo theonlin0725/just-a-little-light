@@ -12,10 +12,10 @@ import { angleToDir } from './optics.js';
 
 export const JOYSTICK = {
   coreR: 28,
-  handleD: 56,
+  handleD: 76,
   handleR: 18,
-  // 默认不加额外 slop：内芯 28 + 外柄 18，中心距 56，
-  // 两个热区之间保留 10px 空隙；需要更宽容时可从 opts 覆盖。
+  // 内芯 28 + 外柄 18，中心距 76，两热区之间保留 30px 安全空隙，
+  // 彻底避免手机单指操作时把“调发射角”误触成“移灯座”。
   hitSlop: 0,
   defaultRange: [-150, -30],
 };

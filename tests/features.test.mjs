@@ -22,12 +22,12 @@ const ok = (c, m) => { if (c) { pass++; console.log(`  ✓ ${m}`); } else { fail
 const run = (g, sec, dt = 1 / 60) => { for (let i = 0; i < Math.round(sec / dt); i++) g.update(dt); };
 const teleport = (g, x, y, i = 0) => { g.lights[i].pos = { x, y }; g.lights[i].target = { x, y }; };
 
-console.log('\n[1] 左侧水晶真实参与投影与遮挡');
+console.log('\n[1] 经典 1–19 关左侧镜像水晶真实参与投影与遮挡');
 {
   const g = new Game();
-  g.startLevel(40); // 41 双门
+  g.startLevel(11); // 第 12 关 回路（经典镜像单左墙）
   const leftIdx = g.crystals.findIndex((c) => c.def.side === 'l');
-  ok(leftIdx >= 0 && g.crystals[leftIdx].x === WALL_L.cx, '左侧水晶贴在左墙面 (x=74)');
+  ok(leftIdx >= 0, '左侧镜像水晶存在');
   let lit = 0;
   let dark = 0;
   const B = g.level.bounds;
@@ -40,13 +40,12 @@ console.log('\n[1] 左侧水晶真实参与投影与遮挡');
   }
   ok(lit > 0 && dark > 0, `左侧水晶会随位置明灭（亮 ${lit} / 灭 ${dark}）`);
   ok(g.bandsL.length > 0, '左墙确实收到影子（bandsL 非空）');
-  ok(g.crystals.some((c) => (c.def.side || 'r') === 'r'), '同一关也有右侧水晶');
 }
 
 console.log('\n[2] 移除障碍同时作用于画面与判定，重开恢复');
 {
   const g = new Game();
-  g.startLevel(40);
+  g.startLevel(9); // 第 10 关 密林（经典多挡板）
   let darkPos = null;
   const B = g.level.bounds;
   for (let y = B.y0; y <= B.y1 && !darkPos; y += 30) {
@@ -76,7 +75,7 @@ console.log('\n[3] 皮肤只改观感，不改几何');
     const g = new Game();
     g.save.skins.unlocked = SKINS.map((s) => s.id);
     g.equipSkin(sk.id);
-    g.startLevel(36); // 37 双岸
+    g.startLevel(4); // 第 5 关 交叠
     g.lights.forEach((l, i) => teleport(g, l.goal.x, l.goal.y, i));
     const sig = [];
     for (let k = 0; k < 40; k++) {
@@ -97,7 +96,7 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   ads.showRewarded = () => new Promise((res) => pending.push(res));
 
   const g = new Game();
-  g.startLevel(19); // 第 20 关 tier 4，移障碍需要广告
+  g.startLevel(12); // 第 13 关 tier 3，移障碍需要广告
   ok(!g.hintFree(2), '高难度关的移除需要看广告');
   g.enterRemoveMode();
   g.removeSel = { kind: 'block', index: 0 };
@@ -114,7 +113,7 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
 
   // 暂停计时
   const g2 = new Game();
-  g2.startLevel(36);
+  g2.startLevel(4);
   g2.lights.forEach((l, i) => teleport(g2, l.goal.x, l.goal.y, i));
   run(g2, 1.2);
   const t0 = g2.levelTime;
@@ -130,7 +129,7 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   const p2 = [];
   ads.showRewarded = () => new Promise((res) => p2.push(res));
   const g3 = new Game();
-  g3.startLevel(19);
+  g3.startLevel(12);
   g3.enterRemoveMode();
   g3.removeSel = { kind: 'block', index: 0 };
   g3.confirmRemove();
@@ -192,10 +191,10 @@ console.log('\n[7] 60 关都能从选关进入');
   }
   ok(bad === 0, `全部 ${LEVELS.length} 关可以进入`);
   ok(LEVELS.length === 60, '关卡总数为 60');
-  // 1–24 已镜像成"左目标"，37–60 本来就是双侧；25–36 只有右侧
-  const leftLevels = LEVELS.filter((l) => l.crystals.some((c) => c.side === 'l'));
-  ok(leftLevels.length === 48, `含左侧水晶的关卡 ${leftLevels.length} 关（1–24 镜像 + 37–60）`);
-  ok(LEVELS.filter((l) => l.id >= 25 && l.id <= 36).every((l) => !l.crystals.some((c) => c.side === 'l')), '25–36 仍只有右侧目标');
+  const classicN = LEVELS.filter((l) => l.mode === 'classic').length;
+  const beamN = LEVELS.filter((l) => l.mode === 'beam').length;
+  ok(classicN === 19 && beamN === 41, `主线结构：经典 ${classicN} 关 + 光学 ${beamN} 关`);
+  ok(LEVELS.filter((l) => l.mode === 'classic').every((l) => l.crystals.some((c) => c.side === 'l')), '1–19 经典关均为镜像左墙');
 }
 
 console.log('\n[8] 底栏五个图标：顺序、命中、暂停、返回');
@@ -256,44 +255,43 @@ console.log('\n[8] 底栏五个图标：顺序、命中、暂停、返回');
   ok(g.save.unlocked === LEVELS.length - 1, '回首页不丢解锁进度');
 }
 
-console.log('\n[9] 教学文案：只在机制首次引入关显示');
+console.log('\n[9] 教学文案与极简结算文案红线');
 {
   const g = new Game();
   const firstWith = (pred) => LEVELS.find(pred).id;
 
   ok(mechanismForLevel(1)?.id === 'basic', '第 1 关：基础规则');
   ok(mechanismForLevel(2) === null, '第 2 关不再重复基础规则');
-  ok(mechanismForLevel(firstWith((l) => l.crystals.length >= 2))?.id === 'multi', '多目标首关有教学');
-  ok(mechanismForLevel(firstWith((l) => l.movers.length > 0))?.id === 'mover', '移动遮挡首关有教学');
-  ok(mechanismForLevel(firstWith((l) => l.movers.some((m) => m.pulse)))?.id === 'roamer', '干扰角色首关有教学');
-  ok(mechanismForLevel(firstWith((l) => l.lights.length > 1))?.id === 'dualLight', '双光源首关有教学');
-  ok(mechanismForLevel(firstWith((l) => l.crystals.some((c) => c.lights.length > 1)))?.id === 'bothLights', '两灯同照首关有教学');
-  ok(mechanismForLevel(firstWith((l) => l.crystals.some((c) => c.side === 'l') && l.crystals.some((c) => c.side !== 'l')))?.id === 'twoSides', '双侧水晶首关有教学');
-
-  ok(mechanismForLevel(26) === null, '第 26 关不再显示双光源说明');
-  ok(mechanismForLevel(38) === null, '第 38 关不再显示双侧说明');
-  ok(mechanismForLevel(49) === null, '第 49 关组合关不重复任何旧说明');
-  ok(mechanismForLevel(59) === null, '第 59 关无教学文案');
-  ok(mechanismForLevel(60) === null, '第 60 关无教学文案');
+  ok(mechanismForLevel(firstWith((l) => l.mode === 'classic' && l.crystals.length >= 2))?.id === 'multi', '多目标首关有教学');
+  ok(mechanismForLevel(firstWith((l) => l.mode === 'classic' && (l.movers || []).length > 0))?.id === 'mover', '移动遮挡首关有教学');
+  ok(mechanismForLevel(firstWith((l) => l.mode === 'classic' && (l.movers || []).some((m) => m.pulse)))?.id === 'roamer', '干扰角色首关有教学');
 
   g.startLevel(0);
-  ok(g.teach?.id === 'basic' && g.teachBasic, '第 1 关：基础教学 + 3 秒规则文字');
+  ok(g.teach?.id === 'basic' && g.teachBasic && !!g.classicTut, '第 1 关：启用互动教学引导');
   g.startLevel(1);
-  ok(g.teach === null && !g.teachBasic, '第 2 关：两条文字都不显示');
-  g.startLevel(24);
-  ok(g.teach?.id === 'dualLight' && g.teachDual, '第 25 关：显示双光源说明');
-  g.startLevel(25);
-  ok(g.teach === null && !g.teachDual, '第 26 关：双光源说明隐藏');
-  g.startLevel(36);
-  ok(g.teach?.id === 'twoSides' && !g.teachDual, '第 37 关：显示双侧说明');
-  g.startLevel(37);
-  ok(g.teach === null, '第 38 关：双侧说明隐藏');
+  ok(g.teach === null && !g.teachBasic && !g.classicTut, '第 2 关：引导不重复出现');
+
+  // 结算文案静态检查（严禁「用时」「稳态保持」「刷新本关最佳用时」「V2 选关」）
+  const { readFileSync } = await import('node:fs');
+  const renderSrc = readFileSync(new URL('../src/render.js', import.meta.url), 'utf8');
+  const winBlock = renderSrc
+    .slice(renderSrc.indexOf('function drawWin('), renderSrc.indexOf('/* ---------------- 弹窗 ---------------- */'))
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n');
+  ok(!winBlock.includes('用时'), '统一结算页不含「用时」');
+  ok(!winBlock.includes('稳态保持'), '统一结算页不含「稳态保持」');
+  ok(!winBlock.includes('刷新本关最佳用时'), '统一结算页不含「刷新本关最佳用时」');
+  ok(!winBlock.includes('V2 选关'), '统一结算页不含「V2 选关」');
+  ok(winBlock.includes('✦ 新纪录'), '统一结算页使用极简「✦ 新纪录」');
 
   // 重玩教学关仍然显示（不因看过而永久隐藏）
-  g.startLevel(36);
-  const t = g.teach?.id;
+  g.startLevel(0);
+  const t = g.classicTut;
   g.restart();
-  ok(t === 'twoSides' && g.teach?.id === 'twoSides', '重玩第 37 关仍显示教学');
+  ok(!!t && !!g.classicTut, '重玩第 1 关仍显示互动引导');
+  g.startLevel(19);
+  ok(!!g.beam.tutorial, '重玩第 20 关仍显示光学分步引导');
 }
 
 console.log(`\n${fail ? '❌' : '✅'} 通过 ${pass} 项，失败 ${fail} 项`);

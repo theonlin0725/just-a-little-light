@@ -25,6 +25,7 @@ import { planFrame, STEP } from './loop.js';
 const AD_UNIT_ID = __WX_AD_UNIT_ID__;
 const BUILD_ID = __WX_BUILD_ID__;
 const QA = __WX_QA__;
+const DEFAULT_MODE = __WX_DEFAULT_MODE__;
 
 initWxPlatform(wx);
 
@@ -39,18 +40,26 @@ const ctx = canvas.getContext('2d');
 const guard = createCtxGuard(ctx);
 const game = new Game();
 
-/** 启动参数直达 V2 光学试玩：DevTools 里把编译模式/启动参数设为 beam=0..5 */
+/** 启动参数直达指定主线关卡：支持 level=1..60（旧参数 beam=0..40 自动映射到 20..60） */
 let launchQueryApplied = false;
 function applyLaunchQuery(query) {
-  if (launchQueryApplied || !query || query.beam === undefined) return;
-  launchQueryApplied = true;
-  const i = Math.max(0, Number(query.beam) || 0);
-  game.startBeamDemo(i);
+  if (launchQueryApplied || !query) return;
+  if (query.level !== undefined) {
+    launchQueryApplied = true;
+    const n = Math.max(1, Math.min(60, Number(query.level) || 1));
+    game.startLevel(n - 1);
+    return;
+  }
+  if (query.beam !== undefined && query.beam !== '' && query.beam !== 'menu') {
+    launchQueryApplied = true;
+    const n = Math.max(0, Math.min(40, Number(query.beam) || 0));
+    game.startLevel(19 + n);
+  }
 }
 try {
-  if (wx.getLaunchOptionsSync) applyLaunchQuery(wx.getLaunchOptionsSync().query);
+  applyLaunchQuery(wx.getLaunchOptionsSync ? wx.getLaunchOptionsSync().query : null);
 } catch {
-  /* 低版本或非小游戏环境没有该接口 */
+  applyLaunchQuery(null);
 }
 
 // 微信端默认标准画质（DPR 上限 2），失败会继续降级到 safe

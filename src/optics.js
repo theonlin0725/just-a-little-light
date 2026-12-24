@@ -97,30 +97,21 @@ export function colorGlyph(mask) {
   }
 }
 
-const RGB_BY_BIT = [
-  [COLOR.RED, [255, 104, 96]],
-  [COLOR.YELLOW, [255, 211, 110]],
-  [COLOR.BLUE, [116, 178, 255]],
-];
+const COLOR_RGB_MAP = {
+  [COLOR.NONE]: [180, 190, 205],
+  [COLOR.RED]: [255, 90, 96],
+  [COLOR.YELLOW]: [255, 224, 82],
+  [COLOR.ORANGE]: [255, 148, 46],
+  [COLOR.BLUE]: [80, 174, 255],
+  [COLOR.PURPLE]: [198, 110, 255],
+  [COLOR.GREEN]: [72, 232, 138],
+  [COLOR.WHITE]: [255, 248, 230],
+};
 
-/** 颜色掩码 -> 近似 RGB；用于 Canvas，不参与判定 */
+/** 颜色掩码 -> 高对比 RYB 视觉 RGB；用于 Canvas，不参与判定 */
 export function colorRgb(mask) {
   const m = toMask(mask);
-  if (!m) return [180, 190, 205];
-  if (m === COLOR.WHITE) return [255, 246, 222];
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  let n = 0;
-  for (const [bit, rgb] of RGB_BY_BIT) {
-    if (!(m & bit)) continue;
-    r += rgb[0];
-    g += rgb[1];
-    b += rgb[2];
-    n++;
-  }
-  if (!n) return [255, 246, 222];
-  return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+  return COLOR_RGB_MAP[m] || COLOR_RGB_MAP[COLOR.WHITE];
 }
 
 export function colorCss(mask, alpha = 1) {
@@ -355,7 +346,7 @@ export function prismChildren(prism, dir, color) {
  * 子射线由 traceScene 统一排队，保证分光/色散的多条路径都能被统计。
  */
 export function traceRay(scene, ray, opts = {}) {
-  const maxBounces = opts.maxBounces ?? scene.maxBounces ?? 4;
+  const maxBounces = opts.maxBounces ?? scene.maxBounces ?? 6;
   const bounds = scene.bounds || DEFAULT_BOUNDS;
   const segments = [];
   const targets = [];
@@ -515,7 +506,7 @@ function aggregateTargets(scene, targets) {
  * 返回的 rays / crystals / gates / combiners 都是渲染与判定共用的结果。
  */
 export function traceScene(scene, opts = {}) {
-  const maxBounces = opts.maxBounces ?? scene.maxBounces ?? 4;
+  const maxBounces = opts.maxBounces ?? scene.maxBounces ?? 6;
   const maxRays = opts.maxRays ?? 256;
   const pending = (scene.lights || []).map((light) => ({
     origin: { x: light.x, y: light.y },

@@ -346,6 +346,32 @@ class Sfx {
     );
     this.tone(130.8, 0.9, { type: 'triangle', gain: 0.05 });
   }
+
+  pickup() {
+    this.tone(420, 0.06, { type: 'sine', gain: 0.025, slide: 60 });
+  }
+
+  snap() {
+    this.tone(660, 0.11, { type: 'triangle', gain: 0.038, slide: 120 });
+  }
+
+  gateOpen() {
+    this.tone(523.25, 0.18, { type: 'sine', gain: 0.045 });
+    this.tone(783.99, 0.25, { type: 'sine', gain: 0.045, delay: 0.07 });
+  }
+
+  gateClose() {
+    this.tone(240, 0.16, { type: 'triangle', gain: 0.03, slide: -70 });
+  }
+
+  absorb() {
+    this.tone(160, 0.12, { type: 'sine', gain: 0.025, slide: -40 });
+  }
+
+  fail() {
+    this.tone(330, 0.2, { type: 'sine', gain: 0.038 });
+    this.tone(247, 0.28, { type: 'sine', gain: 0.038, delay: 0.12 });
+  }
 }
 
 export const sfx = new Sfx();

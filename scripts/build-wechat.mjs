@@ -1,10 +1,11 @@
 // 构建微信小游戏工程。
 //
-//   npm run build:wechat          # 两个产物：wechat/（正式干净）+ wechat-dev/（带 QA 口）
+//   npm run build:wechat          # 三个产物：wechat/（正式干净）+ wechat-dev/（QA）+ wechat-v2-demo/（V2 16 关试玩直达）
 //   npm run build:wechat:release  # 只构建 wechat/
 //
-// wechat/      提审/上传用：QA 入口被替换成空模块，minify 后彻底消失
-// wechat-dev/  自测用：带跳关 / 解锁 / 模拟奖励，绝不能上传
+// wechat/          提审/上传用：QA 入口被替换成空模块，minify 后彻底消失（主线 60 关统一正式包）
+// wechat-dev/      自测用：带跳关 / 解锁 / 模拟奖励，绝不能上传
+// wechat-v2-demo/  同步构建为同一份主线 60 关正式包（避免微信开发者工具旧导入目录看到老版本）
 
 import { build } from 'esbuild';
 import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
@@ -27,10 +28,24 @@ const qaStubPlugin = {
   },
 };
 
-async function bundleInto(outDir, { qa, minify }) {
+async function bundleInto(
+  outDir,
+  {
+    qa,
+    minify,
+    defaultMode = 'classic',
+    appidOverride = null,
+    projectNameOverride = null,
+    preserveReadme = false,
+  }
+) {
   const OUT = path.join(ROOT, outDir);
-  await rm(OUT, { recursive: true, force: true });
+  if (!preserveReadme) await rm(OUT, { recursive: true, force: true });
+  else await rm(path.join(OUT, 'project.private.config.json'), { force: true });
   await mkdir(OUT, { recursive: true });
+
+  const useAppId = appidOverride !== null ? appidOverride : appid;
+  const useProjectName = projectNameOverride || cfg.projectname;
 
   const common = {
     entryPoints: [path.join(ROOT, 'src/main-wx.js')],
@@ -47,35 +62,67 @@ async function bundleInto(outDir, { qa, minify }) {
   };
 
   // 先构建一遍拿哈希，再把 buildId 写回包内，保证自报版本与产物一致
-  await build({ ...common, define: { __WX_AD_UNIT_ID__: JSON.stringify(adUnitId), __WX_QA__: 'true', __WX_BUILD_ID__: JSON.stringify('pending') } });
+  await build({
+    ...common,
+    define: {
+      __WX_AD_UNIT_ID__: JSON.stringify(adUnitId),
+      __WX_QA__: 'true',
+      __WX_BUILD_ID__: JSON.stringify('pending'),
+      __WX_DEFAULT_MODE__: JSON.stringify(defaultMode),
+    },
+  });
   const first = await readFile(path.join(OUT, 'game.js'));
   const buildId = createHash('sha256').update(first).digest('hex').slice(0, 12);
-  await build({ ...common, define: { __WX_AD_UNIT_ID__: JSON.stringify(adUnitId), __WX_QA__: qa ? 'true' : 'false', __WX_BUILD_ID__: JSON.stringify(buildId) } });
+  await build({
+    ...common,
+    define: {
+      __WX_AD_UNIT_ID__: JSON.stringify(adUnitId),
+      __WX_QA__: qa ? 'true' : 'false',
+      __WX_BUILD_ID__: JSON.stringify(buildId),
+      __WX_DEFAULT_MODE__: JSON.stringify(defaultMode),
+    },
+  });
 
-  await writeFile(path.join(OUT, 'game.json'), JSON.stringify({
-    deviceOrientation: 'portrait',
-    showStatusBar: false,
-    networkTimeout: { request: 10000, connectSocket: 10000, uploadFile: 10000, downloadFile: 10000 },
-  }, null, 2));
+  await writeFile(
+    path.join(OUT, 'game.json'),
+    JSON.stringify(
+      {
+        deviceOrientation: 'portrait',
+        showStatusBar: false,
+        networkTimeout: { request: 10000, connectSocket: 10000, uploadFile: 10000, downloadFile: 10000 },
+      },
+      null,
+      2
+    )
+  );
 
-  await writeFile(path.join(OUT, 'project.config.json'), JSON.stringify({
-    appid: appid || 'touristappid',
-    projectname: cfg.projectname,
-    description: cfg.description,
-    compileType: 'game',
-    libVersion: cfg.libVersion,
-    setting: { urlCheck: false, es6: false, enhance: false, postcss: false, minified: false, uglyCompile: false },
-    packOptions: { ignore: [], include: [] },
-  }, null, 2));
+  const finalAppId = useAppId || 'touristappid';
+  await writeFile(
+    path.join(OUT, 'project.config.json'),
+    JSON.stringify(
+      {
+        appid: finalAppId,
+        projectname: useProjectName,
+        description: cfg.description,
+        compileType: 'game',
+        libVersion: cfg.libVersion,
+        isGameTourist: finalAppId === 'touristappid',
+        setting: { urlCheck: false, es6: false, enhance: false, postcss: false, minified: false, uglyCompile: false },
+        packOptions: { ignore: [], include: [] },
+      },
+      null,
+      2
+    )
+  );
 
   const body = await readFile(path.join(OUT, 'game.js'));
-  // buildId 只是包内自报的标签（来自第一遍构建），真正的产物身份用最终文件哈希
   const sha256 = createHash('sha256').update(body).digest('hex');
   const info = {
     buildId,
     builtAt: new Date().toISOString(),
-    channel: qa ? 'qa' : 'release',
-    appid: appid || null,
+    channel: qa ? 'qa' : outDir === 'wechat-v2-demo' ? 'release-mirror' : 'release',
+    defaultMode,
+    appid: useAppId || null,
     adUnitId: adUnitId || null,
     qa,
     minified: minify,
@@ -89,8 +136,23 @@ async function bundleInto(outDir, { qa, minify }) {
 }
 
 const results = [];
-if (!process.env.ONLY_QA) results.push(await bundleInto('wechat', { qa: false, minify: true }));
-if (!onlyRelease) results.push(await bundleInto('wechat-dev', { qa: true, minify: false }));
+if (!process.env.ONLY_QA) {
+  results.push(await bundleInto('wechat', { qa: false, minify: true, defaultMode: 'classic' }));
+}
+if (!onlyRelease) {
+  results.push(await bundleInto('wechat-dev', { qa: true, minify: false, defaultMode: 'classic' }));
+}
+if (!onlyRelease && !process.env.ONLY_QA) {
+  results.push(
+    await bundleInto('wechat-v2-demo', {
+      qa: false,
+      minify: true,
+      defaultMode: 'classic',
+      projectNameOverride: cfg.projectname,
+      preserveReadme: true,
+    })
+  );
+}
 
 for (const { outDir, info } of results) {
   console.log(`${outDir}/  ${info.channel}  ${(info.bytes / 1024).toFixed(1)} KB  buildId=${info.buildId}`);

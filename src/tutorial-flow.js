@@ -105,6 +105,9 @@ export function evaluateCondition(cond, ctx, step) {
   if (typeof cond === 'function') return !!cond(ctx, step);
   if (Array.isArray(cond)) return cond.every((c) => evaluateCondition(c, ctx, step));
   if (!cond || typeof cond !== 'string') return false;
+  if (cond.startsWith('any:')) {
+    return cond.slice(4).split('|').some((sub) => evaluateCondition(sub, ctx, step));
+  }
 
   const parts = cond.split(':');
   const op = parts[0];

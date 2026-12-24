@@ -72,6 +72,8 @@ export const plat = {
   shareAppMessage() {
     return { ok: false, reason: '当前环境不支持小程序分享' };
   },
+
+  vibrateShort() {},
 };
 
 /**
@@ -205,6 +207,14 @@ export function initWxPlatform(wxApi) {
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: String(e) };
+    }
+  };
+
+  plat.vibrateShort = (type = 'light') => {
+    try {
+      if (wxApi.vibrateShort) wxApi.vibrateShort({ type });
+    } catch {
+      /* 部分机型或基础库不支持振动 */
     }
   };
 

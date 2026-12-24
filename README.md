@@ -4,15 +4,15 @@
 
 # 就差一点光
 
-**拖动一点光，点亮所有水晶，并连续保持 3 秒。**
+**拖动与折反一点光，点亮所有水晶，并连续保持 3 秒。**
 
-60 关 · 单指操作 · Canvas 2D · 零美术资源 · IAA 微信小游戏
+60 关（1–19 经典投影 + 20–60 光学折反）· 单指操作 · Canvas 2D · 零美术资源 · IAA 微信小游戏
 
 [▶ 在线试玩](https://theonlin0725.github.io/just-a-little-light/) ·
 [微信小游戏工程](wechat/) ·
+[**主线 60 关改造说明**](docs/CAMPAIGN-60-OVERHAUL.md) ·
 [设计手记](docs/DESIGN.md) ·
-[迭代日志](docs/ITERATION.md) ·
-[**V2 设计提案**](docs/V2-PLAN.md)
+[迭代日志](docs/ITERATION.md)
 
 [![test](https://github.com/theonlin0725/just-a-little-light/actions/workflows/test.yml/badge.svg)](https://github.com/theonlin0725/just-a-little-light/actions/workflows/test.yml)
 
@@ -534,8 +534,7 @@ npm run verify:wechat
 
 | 参数 | 作用 |
 | --- | --- |
-| `?level=45` | 直接进第 45 关 |
-| `?beam=0` | 进入 V2 光学试玩第 1 关（0–5，5 为限时关） |
+| `?level=20` | 直接进第 20 关（支持 `1..60`；旧 `?beam=0..40` 自动映射至 `20..60`） |
 | `?light=150,660` | 把所有光源钉在指定坐标 |
 | `?sim=6` | 先快进 6 秒游戏时间再画 |
 | `?win=41.2` | 直接显示结算（不写存档） |
