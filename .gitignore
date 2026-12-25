@@ -1,5 +1,6 @@
 node_modules/
 .DS_Store
 wechat-dev/
+wechat-trial/
 *.log
 project.private.config.json

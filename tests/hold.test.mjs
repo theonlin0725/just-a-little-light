@@ -95,7 +95,8 @@ console.log('\n[5] 第 1–19 关经典互动 + 第 20–60 关光学模式均�
     const gg = new Game();
     gg.startLevel(i);
     if (gg.phase !== 'play') bad++;
-    run(gg, 3.4);
+    const waitAfter = LEVELS[i].movers && LEVELS[i].movers.length ? 12 : 3.4;
+    run(gg, waitAfter);
     if (gg.phase === 'win') { bad++; console.log(`     ✗ 第 ${i + 1} 关开局即通关`); }
   }
   ok(bad === 0, `全部 ${LEVELS.length} 关均正常进入且无开局自赢`);
@@ -114,7 +115,8 @@ for (let i = 0; i < LEVELS.length; i++) {
       if (st.wait) run(gg, st.wait);
       else gg.update(1 / 60);
     }
-    run(gg, 3.4);
+    const waitAfter = LEVELS[i].movers && LEVELS[i].movers.length ? 12 : 3.4;
+    run(gg, waitAfter);
   } else {
     lv.lights.forEach((l, k) => teleport(gg, l.goal.x, l.goal.y, k));
     const period = Math.max(6, ...(lv.movers || []).map((m) => m.period));

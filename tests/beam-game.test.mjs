@@ -12,6 +12,7 @@ globalThis.localStorage = {
 
 const { Game } = await import('../src/game.js');
 const { BeamSession, TOUCH_OFFSET_Y, HOLD_GRACE } = await import('../src/beam-game.js');
+const { beamWorldToScreen } = await import('../src/beam-view.js');
 const { BEAM_LEVELS, BEAM_CHAPTERS } = await import('../src/beam-levels.js');
 const { calcBeamStars, normalizeTheme } = await import('../src/beam-themes.js');
 const { drawBeam } = await import('../src/beam-render.js');
@@ -233,20 +234,24 @@ console.log('\n[7] Game 层指针事件转发（含 24px 抬高与 76px 摇杆�
 {
   const g = new Game();
   g.startLevel(19); // Lv 20 初折
-  g.pointerDown(360, 820);
-  g.pointerMove(360, 640 + TOUCH_OFFSET_Y);
+  const bp0 = beamWorldToScreen(360, 820);
+  const bp1 = beamWorldToScreen(360, 640 + TOUCH_OFFSET_Y);
+  g.pointerDown(bp0.x, bp0.y);
+  g.pointerMove(bp1.x, bp1.y);
   g.pointerUp();
-  ok(g.beam.scene.prisms[0].y === 640, 'Game.pointerMove 带 24px 抬高偏移精准拖动棱镜');
+  ok(Math.abs(g.beam.scene.prisms[0].y - 640) < 1e-3, 'Game.pointerMove 带 24px 抬高偏移精准拖动棱镜');
   for (let i = 0; i < 240; i++) g.update(1 / 60);
   ok(g.phase === 'win', 'Game.update 推进到 3 秒通关');
 
-  // 摇杆测试（Lv 41 拨云寻向）
-  g.startLevel(40);
+  // 摇杆测试（主线第 28 关 拨云寻向，index 27）
+  g.startLevel(27);
   const L = g.beam.scene.lights[0];
   const initAngle = L.angle;
   const curHandleAngle = (-initAngle * Math.PI) / 180;
-  g.pointerDown(L.x + Math.cos(curHandleAngle) * 76, L.y + Math.sin(curHandleAngle) * 76);
-  g.pointerMove(L.x, L.y + 76);
+  const hp0 = beamWorldToScreen(L.x + Math.cos(curHandleAngle) * 76, L.y + Math.sin(curHandleAngle) * 76);
+  const hp1 = beamWorldToScreen(L.x, L.y + 76);
+  g.pointerDown(hp0.x, hp0.y);
+  g.pointerMove(hp1.x, hp1.y);
   g.pointerUp();
   ok(Math.abs(L.angle - -90) < 1e-3, '摇杆手柄拨至正下方自锁为 -90°');
   for (let i = 0; i < 220; i++) g.update(1 / 60);

@@ -74,20 +74,34 @@ console.log('\n[3] 中断后重新计时（低帧率下也一样）');
   ok(g.phase === 'win', '再连续满 3 秒才通关');
 }
 
-console.log('\n[4] 面板打开时不计时，关闭后不补算');
+console.log('\n[4] 面板打开时不计时，关闭后不补算（经典与光学）');
 {
   const g = new Game();
-  g.startLevel(36);
+  g.startLevel(2);
   g.lights.forEach((l, i) => teleport(g, l.goal.x, l.goal.y, i));
   runRealSeconds(g, 1.0, 10);
   const t0 = g.levelTime;
   const h0 = g.holdTime;
   g.modal = 'skins';
   runRealSeconds(g, 2.0, 10);
-  ok(g.levelTime === t0 && g.holdTime === h0, '面板打开期间计时冻结');
+  ok(g.levelTime === t0 && g.holdTime === h0, '经典面板打开期间计时冻结');
   g.modal = null;
   runRealSeconds(g, 0.3, 10);
   ok(g.phase === 'play' || g.holdTime < 3, '关闭后从原进度续接，不会因停留时间直接通关');
+
+  // 光学带动态挡板关（Lv 37 双角渡影，index 36）弹窗冻结
+  g.startLevel(36);
+  g.beam.started = true;
+  runRealSeconds(g, 0.8, 10);
+  const bt0 = g.beam.t;
+  const be0 = g.beam.elapsed;
+  const bh0 = g.beam.hold;
+  g.modal = 'hint';
+  runRealSeconds(g, 1.5, 10);
+  ok(g.beam.t === bt0 && g.beam.elapsed === be0 && g.beam.hold === bh0, '光学动态关打开弹窗期间 t/elapsed/hold 完全冻结');
+  g.modal = null;
+  runRealSeconds(g, 0.3, 10);
+  ok(g.beam.t > bt0, '光学动态关关闭弹窗后正常恢复推进');
 }
 
 console.log(`\n${fail ? '❌' : '✅'} 通过 ${pass} 项，失败 ${fail} 项`);

@@ -7,12 +7,15 @@
 
 | 项 | 状态 |
 | --- | --- |
-| 微信小游戏工程 | ✅ `wechat/`，可导入开发者工具（同步构建 `wechat-v2-demo/`） |
-| 构建产物 | ✅ `npm run build:wechat` 实时产出（主包约 240 KB，远低于 4 MB 上限） |
-| 静态校验 | ✅ `npm run verify:wechat` 全部通过 |
+| 微信小游戏工程 | ✅ `wechat/`（正式）、`wechat-v2-demo/`（正式镜像）、`wechat-dev/`（QA）、`wechat-trial/`（真机体验测试版） |
+| 构建产物 | ✅ `npm run build:wechat` 及 `--trial-only` 实时产出（正式主包约 267 KB，远低于 4 MB 上限） |
+| 静态校验 | ✅ `npm run verify:wechat` 全部通过（含 metafile 隔离与原生转发能力校验） |
 | AppID | ✅ 已写入 `config/wechat.config.json`（`wxa2d0086126adf6fb`） |
-| 激励视频代码 | ✅ 已按微信官方规范接入 `wx.createRewardedVideoAd`（单例复用 / 单次 `load→show` 重试 / 防重入 / `1000..1008` 错误码 / 音频联动 / 60 关含光学关打通） |
-| 广告位 ID | ⏳ 待配置（`adUnitId` 与 `adUnitIds` 为空，详见第 7 节上线步骤） |
+| 原生转发与朋友圈 | ✅ 已注册 `onShareAppMessage`、`onShareTimeline`、`showShareMenu` 及 5:4 离屏纯净封面导出（`toTempFilePathSync`） |
+| 激励视频代码 | ✅ 已按微信官方规范接入 `wx.createRewardedVideoAd`（单例复用 / 单次 `load→show` 重试 / 防重入 / `1000..1008` 错误码 / 音频联动 / 60 关打通） |
+| 无广告位策略 | ⚙️ `config/wechat.config.json` 支持 `"noAdPolicy": "shareTrial"`（默认，转发切回 ≥2.5s 发放体验权益；微信无送达回执，上线前可 1 行切为 `"claim"`） |
+| 管理员测试视角 | ✅ `wechat-dev/` 与 `wechat-trial/`（仅 `envVersion === 'trial'` 生效）支持 `admin=1` 或标题/选关标题快速 5 连击进入隔离 `ADMIN` 视角，正式包编译期剔除 |
+| 广告位 ID | ⏳ 待配置（`adUnitId` 与 `adUnitIds` 为空，填入真实 `adunit-xxx` 后自动走视频） |
 | 真机广告 | ⏳ 待填入真实 `adunit-xxx` 后真机验证 |
 | 体验版 / 正式版 | ❌ 未发布 |
 | 好友排行 / 云存档 | ❌ 未做 |

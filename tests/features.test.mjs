@@ -26,7 +26,7 @@ const teleport = (g, x, y, i = 0) => { g.lights[i].pos = { x, y }; g.lights[i].t
 console.log('\n[1] 经典 1–19 关左侧镜像水晶真实参与投影与遮挡');
 {
   const g = new Game();
-  g.startLevel(11); // 第 12 关 回路（经典镜像单左墙）
+  g.startLevel(2); // 第 3 关 双星（单灯经典镜像左墙）
   const leftIdx = g.crystals.findIndex((c) => c.def.side === 'l');
   ok(leftIdx >= 0, '左侧镜像水晶存在');
   let lit = 0;
@@ -46,7 +46,7 @@ console.log('\n[1] 经典 1–19 关左侧镜像水晶真实参与投影与遮�
 console.log('\n[2] 移除障碍同时作用于画面与判定，重开恢复');
 {
   const g = new Game();
-  g.startLevel(9); // 第 10 关 密林（经典多挡板）
+  g.startLevel(1); // 第 2 关 一线天（纯静态双挡板）
   let darkPos = null;
   const B = g.level.bounds;
   for (let y = B.y0; y <= B.y1 && !darkPos; y += 30) {
@@ -96,9 +96,9 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   const realShow = ads.showRewarded;
   ads.showRewarded = () => new Promise((res) => pending.push(res));
 
-  const g = new Game();
-  g.startLevel(12); // 第 13 关 tier 3，移障碍需要广告
-  ok(!g.hintFree(2), '高难度关的移除需要看广告');
+  const g = new Game({ rewardPolicyOpts: { simulatedVideo: true } });
+  g.startLevel(12); // 第 13 关 tier >= 3，移障碍需要激励视频
+  ok(!g.hintFree(2), '高难度关的移除需要激励获取');
   g.enterRemoveMode();
   g.removeSel = { kind: 'block', index: 0 };
   g.confirmRemove();
@@ -112,9 +112,9 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   ok(g.removed.size === 0, '切关后旧广告回调不会误改新关卡');
   ok(g.modal === null, '广告态已解除');
 
-  // 暂停计时
+  // 暂停计时（纯静态第 3 关）
   const g2 = new Game();
-  g2.startLevel(4);
+  g2.startLevel(2);
   g2.lights.forEach((l, i) => teleport(g2, l.goal.x, l.goal.y, i));
   run(g2, 1.2);
   const t0 = g2.levelTime;
@@ -129,7 +129,7 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   // 广告取消：不发奖
   const p2 = [];
   ads.showRewarded = () => new Promise((res) => p2.push(res));
-  const g3 = new Game();
+  const g3 = new Game({ rewardPolicyOpts: { simulatedVideo: true } });
   g3.startLevel(12);
   g3.enterRemoveMode();
   g3.removeSel = { kind: 'block', index: 0 };
@@ -156,15 +156,15 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   await new Promise((r) => setTimeout(r, 0));
   ok(resumed === 1 && gAudio.toastMsg.includes('暂时没有合适的广告'), '报错退出后恢复音频并提示错误原因');
 
-  // 光学关（20–60）提示阶梯：教学关免费，挑战关第 1 级免费、第 2 级看广告永久解锁并写存档
+  // 光学关（20–60）提示阶梯：20–30 教学关免费，31+ 挑战关第 1 级免费、第 2 级看广告永久解锁并写存档
   for (const k of Object.keys(store)) delete store[k];
-  const gBeam = new Game();
+  const gBeam = new Game({ rewardPolicyOpts: { simulatedVideo: true } });
   gBeam.save.unlocked = 59;
   gBeam.startLevel(19); // 第 20 关 初折（教学关）
   ok(gBeam.beamHintFree(1) && gBeam.beamHintFree(2), '光学教学关（第 20 关）两级提示均免费');
 
-  gBeam.startLevel(21); // 第 22 关 Z 字回廊（非教学挑战关）
-  ok(gBeam.beamHintFree(1) && !gBeam.beamHintFree(2), '光学挑战关（第 22 关）1 级免费、2 级需看广告');
+  gBeam.startLevel(30); // 第 31 关 各赴一岸（非教学挑战关）
+  ok(gBeam.beamHintFree(1) && !gBeam.beamHintFree(2), '光学挑战关（第 31 关）1 级免费、2 级需激励解锁');
   gBeam.requestBeamHint(1);
   ok(gBeam.hintTier === 1 && !!gBeam.beamHintText, '光学挑战关 1 级文字提示免费开启');
 
@@ -185,13 +185,13 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
   ok(gBeam.beam.elapsed === be0 && gBeam.beam.hold === bh0, '广告期间光学关计时与保持进度完全冻结');
   p4[0]({ status: 'completed', rewarded: true, reason: 'ended', message: '' });
   await new Promise((r) => setTimeout(r, 0));
-  ok(gBeam.beam.hintRings === true && gBeam.save.hints[22] === true, '光学挑战关看完广告高亮落点并写入存档');
+  ok(gBeam.beam.hintRings === true && gBeam.save.hints[31] === true, '光学挑战关看完广告高亮落点并写入存档');
   ok(store['projection.save.v3'] && store['projection.save.v3'].includes('"hints"'), '存档 projection.save.v3 持久化提示解锁');
 
   // 重开或重新进入该关永久免费复看，不再弹广告
-  const gBeamReload = new Game();
-  gBeamReload.startLevel(21);
-  ok(gBeamReload.beamHintUnlocked() && gBeamReload.beamHintFree(2), '重进第 22 关仍保持落点提示已解锁');
+  const gBeamReload = new Game({ rewardPolicyOpts: { simulatedVideo: true } });
+  gBeamReload.startLevel(30);
+  ok(gBeamReload.beamHintUnlocked() && gBeamReload.beamHintFree(2), '重进第 31 关仍保持落点提示已解锁');
   let calledAdAgain = false;
   ads.showRewarded = () => {
     calledAdAgain = true;
@@ -236,11 +236,12 @@ console.log('\n[6] 旧存档迁移与选关状态');
   delete store['projection.save.v3'];
   const g = new Game();
   ok(g.save.unlocked === 36, '旧档打通 36 关但 unlocked=35，被修正为 36');
-  ok(g.save.best[36] && g.save.best[36].time === 12.5, '历史成绩也保留');
+  ok(g.save.campaignRev === 1, '迁移后写入 campaignRev=1');
+  ok(g.save.legacyBest[36] && g.save.legacyBest[36].time === 12.5 && !g.save.best[36], '非同题旧成绩归档至 legacyBest，不伪造新题纪录');
   ok(g.isUnlocked(35), '第 36 关仍可进入');
   ok(g.isUnlocked(36), '通关第 36 关后第 37 关自动解锁');
   ok(!g.isUnlocked(37), '第 38 关仍然锁着');
-  ok(g.levelCleared(35), '第 36 关显示为已通关');
+  ok(g.levelCleared(35), '第 36 关仍显示为已通关（读 clearedLegacy）');
   ok(g.skin.id === 'default' && g.skinUnlocked('default'), '旧档默认拥有免费皮肤');
 
   // 重玩旧关不降低解锁进度
@@ -249,7 +250,7 @@ console.log('\n[6] 旧存档迁移与选关状态');
   g.holdTime = 3;
   g.win();
   ok(g.save.unlocked === 36, '重玩第 1 关不会把解锁进度改小');
-  ok(g.save.best[36] && g.save.best[36].time === 12.5, '也不会覆盖旧关的更好成绩');
+  ok(g.save.legacyBest[36] && g.save.legacyBest[36].time === 12.5, '也不会覆盖归档旧成绩');
 }
 
 console.log('\n[7] 60 关都能从选关进入');
@@ -268,7 +269,8 @@ console.log('\n[7] 60 关都能从选关进入');
   const classicN = LEVELS.filter((l) => l.mode === 'classic').length;
   const beamN = LEVELS.filter((l) => l.mode === 'beam').length;
   ok(classicN === 19 && beamN === 41, `主线结构：经典 ${classicN} 关 + 光学 ${beamN} 关`);
-  ok(LEVELS.filter((l) => l.mode === 'classic').every((l) => l.crystals.some((c) => c.side === 'l')), '1–19 经典关均为镜像左墙');
+  ok(LEVELS.filter((l) => l.mode === 'classic' && l.id <= 14).every((l) => l.mirrored && l.crystals.some((c) => c.side === 'l') && !l.wallR), '1–14 经典关均为单左镜像墙');
+  ok(LEVELS.filter((l) => l.mode === 'classic' && l.id >= 15).every((l) => !l.mirrored && l.wallL && l.wallR), '15–19 经典关均为双岸左右真墙');
 }
 
 console.log('\n[8] 底栏五个图标：顺序、命中、暂停、返回');

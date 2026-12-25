@@ -8,9 +8,10 @@ let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ✓ ${m}`); } else { fail++; console.log(`  ✗ ${m}`); } };
 
 const SHARED = [
-  'render.js', 'game.js', 'geometry.js', 'levels.js', 'config.js',
+  'render.js', 'game.js', 'geometry.js', 'levels.js', 'levels-live.js', 'config.js',
   'content.js', 'ads.js', 'audio.js', 'skins.js', 'tutorial.js',
   'viewport.js', 'input-wx.js', 'loop.js', 'platform.js', 'qa-wx.js', 'main-wx.js',
+  'share.js', 'reward-policy.js', 'test-access.js', 'beam-view.js',
   'optics.js', 'optics-scenes.js', 'gates.js', 'joystick.js', 'tutorial-flow.js',
   'beam-game.js', 'beam-levels.js', 'campaign-beam-levels.js', 'beam-render.js', 'beam-themes.js', 'beam-fx.js', 'beam-surface.js',
 ];

@@ -30,14 +30,14 @@ export class BeamFx {
   ensureAnim(id) {
     let st = this.anim.get(id);
     if (!st) {
-      st = { lift: 0, bounce: 0, shake: 0, litPop: 0 };
+      st = { lift: 0 };
       this.anim.set(id, st);
     }
     return st;
   }
 
   getAnim(id) {
-    return this.anim.get(id) || { lift: 0, bounce: 0, shake: 0, litPop: 0 };
+    return this.anim.get(id) || { lift: 0 };
   }
 
   press(id, t) {
@@ -88,122 +88,68 @@ export class BeamFx {
     }
   }
 
-  onSnap(id, x, y, color = 'rgba(143, 245, 223, 0.92)') {
-    if (id) this.ensureAnim(id).bounce = 0.22;
+  onSnap(id, x, y, color = 'rgba(143, 245, 223, 0.85)') {
     this.rings.push({
       x,
       y,
-      r0: 28,
-      r1: 64,
+      r0: 32,
+      r1: 32,
       color,
-      lineWidth: 2.6,
-      life: 0.24,
-      maxLife: 0.24,
+      lineWidth: 2,
+      life: 0.18,
+      maxLife: 0.18,
     });
-    this.emitBurst(x, y, 8, color, 50, 130, 0.36, 2.8);
   }
 
-  onCrystalLit(id, x, y, color = 'rgba(255, 228, 150, 0.96)') {
-    if (id) this.ensureAnim(id).litPop = 0.26;
+  onCrystalLit(id, x, y, color = 'rgba(255, 228, 150, 0.85)') {
     this.rings.push({
       x,
       y,
-      r0: 24,
-      r1: 72,
+      r0: 30,
+      r1: 30,
       color,
-      lineWidth: 2.8,
-      life: 0.34,
-      maxLife: 0.34,
+      lineWidth: 2,
+      life: 0.22,
+      maxLife: 0.22,
     });
-    this.emitBurst(x, y, 10, color, 60, 170, 0.48, 3.2);
   }
 
-  onGateOpen(gate, doorCenter, color = 'rgba(130, 255, 200, 0.95)') {
+  onGateOpen(gate, doorCenter, color = 'rgba(130, 255, 200, 0.88)') {
     if (gate) {
       this.rings.push({
         x: gate.x,
         y: gate.y,
-        r0: 26,
-        r1: 68,
+        r0: 34,
+        r1: 34,
         color,
-        lineWidth: 2.5,
-        life: 0.32,
-        maxLife: 0.32,
+        lineWidth: 2.2,
+        life: 0.24,
+        maxLife: 0.24,
       });
-    }
-    if (doorCenter) {
-      this.emitBurst(doorCenter.x, doorCenter.y, 12, color, 55, 165, 0.44, 3.0);
     }
   }
 
-  onAbsorb(id, x, y) {
-    if (id) this.ensureAnim(id).shake = 0.28;
-    this.emitBurst(x, y, 8, 'rgba(255, 100, 88, 0.92)', 40, 120, 0.38, 2.6);
+  onAbsorb(id, x, y, r = 28) {
+    // 固定位置柔和同心珊瑚环，180ms 淡出，零震颤零粒子
+    this.rings.push({
+      x,
+      y,
+      r0: r + 5,
+      r1: r + 5,
+      color: 'rgba(255, 118, 102, 0.45)',
+      lineWidth: 2,
+      life: 0.18,
+      maxLife: 0.18,
+    });
   }
 
   onWin(originX, originY, themeId = 'a') {
     this.winOrigin = { x: originX || 360, y: originY || 540 };
-    this.winWaveT = 0.001;
+    this.winWaveT = 0;
     this.winTheme = themeId;
-
-    if (themeId === 'a') {
-      this.rings.push({
-        x: this.winOrigin.x,
-        y: this.winOrigin.y,
-        r0: 30,
-        r1: 320,
-        color: 'rgba(239, 204, 134, 0.85)',
-        lineWidth: 3.2,
-        life: 0.55,
-        maxLife: 0.55,
-      });
-      this.rings.push({
-        x: this.winOrigin.x,
-        y: this.winOrigin.y,
-        r0: 14,
-        r1: 240,
-        color: 'rgba(142, 232, 248, 0.80)',
-        lineWidth: 2.4,
-        life: 0.55,
-        maxLife: 0.55,
-      });
-      this.emitBurst(this.winOrigin.x, this.winOrigin.y, 16, 'rgba(239, 204, 134, 0.9)', 70, 200, 0.65, 3.0);
-    } else if (themeId === 'b') {
-      this.rings.push({
-        x: this.winOrigin.x,
-        y: this.winOrigin.y,
-        r0: 24,
-        r1: 720,
-        color: 'rgba(143, 245, 223, 0.90)',
-        lineWidth: 4.0,
-        life: 0.72,
-        maxLife: 0.72,
-      });
-      this.rings.push({
-        x: this.winOrigin.x,
-        y: this.winOrigin.y,
-        r0: 12,
-        r1: 540,
-        color: 'rgba(199, 139, 255, 0.78)',
-        lineWidth: 2.8,
-        life: 0.68,
-        maxLife: 0.68,
-      });
-      this.emitBurst(this.winOrigin.x, this.winOrigin.y, 20, 'rgba(143, 245, 223, 0.95)', 90, 260, 0.72, 3.4);
-      this.emitBurst(this.winOrigin.x, this.winOrigin.y, 14, 'rgba(255, 216, 138, 0.95)', 60, 210, 0.68, 3.0);
-    } else {
-      this.rings.push({
-        x: this.winOrigin.x,
-        y: this.winOrigin.y,
-        r0: 26,
-        r1: 300,
-        color: 'rgba(243, 212, 176, 0.88)',
-        lineWidth: 3.4,
-        life: 0.6,
-        maxLife: 0.6,
-      });
-      this.emitBurst(this.winOrigin.x, this.winOrigin.y, 20, 'rgba(243, 212, 176, 0.92)', 55, 180, 0.65, 3.2);
-    }
+    this.particles = [];
+    this.rings = [];
+    this.bubble = null;
   }
 
   update(dt, dragId, t) {
@@ -243,10 +189,7 @@ export class BeamFx {
       const rate = Math.min(1, step * 16);
       st.lift += (targetLift - st.lift) * rate;
       if (Math.abs(st.lift) < 0.005 && targetLift === 0) st.lift = 0;
-      if (st.bounce > 0) st.bounce = Math.max(0, st.bounce - step);
-      if (st.shake > 0) st.shake = Math.max(0, st.shake - step);
-      if (st.litPop > 0) st.litPop = Math.max(0, st.litPop - step);
-      if (st.lift === 0 && st.bounce === 0 && st.shake === 0 && st.litPop === 0) {
+      if (st.lift === 0) {
         this.anim.delete(id);
       }
     }

@@ -51,6 +51,7 @@ import {
 } from './beam-themes.js';
 import { BeamFx } from './beam-fx.js';
 import { plat } from './platform.js';
+import { moverPoly } from './geometry.js';
 
 export const DEFAULT_HOLD = 3;
 export const HOLD_GRACE = 0.8;
@@ -80,6 +81,53 @@ function saveV2Progress(progress) {
   } catch {
     /* 隐私模式或存储不可用 */
   }
+}
+
+/** 把当帧动态挡板合入只读场景副本，不改动母数组 */
+function sceneAt(base, moving) {
+  return moving.length ? { ...base, blocks: [...(base.blocks || []), ...moving] } : base;
+}
+
+/** 对本仿真子步采样一次全部动态挡板 */
+function sampleMoving(scene, t) {
+  return (scene.movers || []).map((m) => ({
+    id: m.id,
+    isMover: true,
+    poly: moverPoly(m, t),
+  }));
+}
+
+/** 计算动态挡板扫掠包围盒（用于松手防重叠退回） */
+function moverSweepBoxes(movers) {
+  const boxes = [];
+  for (const m of movers || []) {
+    if (!m.path || !m.path.length) continue;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity;
+    for (const q of m.shape || []) {
+      if (q.x < sx0) sx0 = q.x;
+      if (q.y < sy0) sy0 = q.y;
+      if (q.x > sx1) sx1 = q.x;
+      if (q.y > sy1) sy1 = q.y;
+    }
+    if (!Number.isFinite(sx0)) { sx0 = sx1 = sy0 = sy1 = 0; }
+    for (const p of m.path) {
+      if (p.x + sx0 < minX) minX = p.x + sx0;
+      if (p.y + sy0 < minY) minY = p.y + sy0;
+      if (p.x + sx1 > maxX) maxX = p.x + sx1;
+      if (p.y + sy1 > maxY) maxY = p.y + sy1;
+    }
+    boxes.push({ x0: minX, y0: minY, x1: maxX, y1: maxY });
+  }
+  return boxes;
+}
+
+function circleIntersectsBox(cx, cy, r, box) {
+  const nx = Math.max(box.x0, Math.min(box.x1, cx));
+  const ny = Math.max(box.y0, Math.min(box.y1, cy));
+  const dx = cx - nx;
+  const dy = cy - ny;
+  return dx * dx + dy * dy < r * r;
 }
 
 /** 计算点到线段的最短投影点与距离 */
@@ -249,12 +297,13 @@ export class BeamSession {
     if (chIdx >= 0) this.selectedChapter = chIdx;
 
     this.scene = clone(this.level);
+    this.t = 0;
     this.runtime = (this.scene.gates || []).length ? createGateRuntime(this.scene) : null;
     this.tutorial = this.scene.tutorial ? createTutorialState(this.scene.tutorial) : null;
-    this.tutorialDoneAt = 0;
-    this.active = this.scene;
-    this.result = traceScene(this.scene);
-    this.t = 0;
+    const initMoving = sampleMoving(this.scene, 0);
+    const initBase = this.runtime ? applyGateEffects(this.scene, this.runtime).scene : this.scene;
+    this.active = sceneAt(initBase, initMoving);
+    this.result = traceScene(this.active);
     this.elapsed = 0;
     this.hold = 0;
     this.holdGrace = 0;
@@ -277,7 +326,12 @@ export class BeamSession {
     this._openedGates = new Set();
     this._litCrystals = new Set((this.result.crystals || []).filter((c) => c.ok).map((c) => c.id));
     this._wrongCrystals = new Set();
+    // 预置已吸收滤镜写入初始集合，防止第 24 关开局触发吸收音效与抢占教学提示
+    const filterIds = new Set((this.active.filters || []).map((f) => f.id));
     this._absorbedFilters = new Set();
+    for (const seg of this.result.rays || []) {
+      if (seg.kind === 'absorb' && seg.id && filterIds.has(seg.id)) this._absorbedFilters.add(seg.id);
+    }
     this._lastLitPos = null;
     this.fx.reset();
   }
@@ -304,11 +358,13 @@ export class BeamSession {
     this.fx.update(dt, this.drag ? this.drag.id : null, this.t);
     if (this.phase !== 'play') return;
 
-    let active = this.scene;
+    // 每个仿真子步只采样一次动态挡板，门前后两次 trace 共用同一 moving
+    const moving = sampleMoving(this.scene, this.t);
+    let active;
     if (this.runtime) {
-      active = applyGateEffects(this.scene, this.runtime).scene;
-      const before = traceScene(active);
-      stepGates(active, this.runtime, before.gates, dt);
+      const beforeScene = sceneAt(applyGateEffects(this.scene, this.runtime).scene, moving);
+      const before = traceScene(beforeScene);
+      stepGates(beforeScene, this.runtime, before.gates, dt);
       for (const [id, st] of this.runtime) {
         if (st.open && !this._openedGates.has(id)) {
           this._openedGates.add(id);
@@ -338,7 +394,9 @@ export class BeamSession {
           this.showFeedback('常亮门需要持续被同色光照着', 2.2);
         }
       }
-      active = applyGateEffects(this.scene, this.runtime).scene;
+      active = sceneAt(applyGateEffects(this.scene, this.runtime).scene, moving);
+    } else {
+      active = sceneAt(this.scene, moving);
     }
     this.active = active;
     this.result = traceScene(active);
@@ -346,10 +404,21 @@ export class BeamSession {
     // 水晶点亮/错色与异色滤镜吸收反馈
     this.trackOpticalFeedback(active, this.result);
 
-    if (this.tutorial) {
-      const wasDone = this.tutorial.done;
-      stepTutorial(this.tutorial, this.tutorialContext(active, this.result));
-      if (!wasDone && this.tutorial.done) this.tutorialDoneAt = this.t;
+    if (this.tutorial && !this.tutorial.done) {
+      const ctx = this.tutorialContext(active, this.result);
+      if (this.embedded && this.result.allLit) {
+        // 嵌入式主线：任一步全亮即静默收起全部教学元素，不标 skipped、无结语
+        this.tutorial.index = this.tutorial.steps.length;
+        this.tutorial.done = true;
+        this.fx.bubble = null;
+      } else if (this.embedded) {
+        for (let guard = 0; guard < this.tutorial.steps.length; guard++) {
+          const res = stepTutorial(this.tutorial, ctx);
+          if (!res.changed || this.tutorial.done) break;
+        }
+      } else {
+        stepTutorial(this.tutorial, ctx);
+      }
     }
 
     const allLit = this.result.allLit;
@@ -432,7 +501,7 @@ export class BeamSession {
         this.emit('absorb', { id: fid });
         const f = (active.filters || []).find((x) => x.id === fid);
         if (f) {
-          this.fx.onAbsorb(f.id, f.x, f.y);
+          this.fx.onAbsorb(f.id, f.x, f.y, elementRadius(f));
           this.fx.showBubble(f.x, f.y, '异色吸收截断', '#FF8B7B', 1.6);
         }
         this.showFeedback('纯色光撞上异色滤镜会被吸收截断', 2.1);
@@ -827,7 +896,7 @@ export class BeamSession {
       if (!jl.joystick) continue;
       const zone = hitJoystick(jl, { x, y });
       if (zone === 'handle') {
-        this.drag = { type: 'handle', id: jl.id };
+        this.drag = { type: 'handle', id: jl.id, origAngle: jl.angle };
         jl.angle = angleFromHandle(jl, { x, y });
         this.started = true;
         this.emit('pickup', { id: jl.id, type: 'handle' });
@@ -839,7 +908,7 @@ export class BeamSession {
         const rawEmission = wrapAngle(-(Math.atan2(y - jl.y, x - jl.x) * 180) / Math.PI);
         const clamped = clampAngleToRange(rawEmission, range);
         if (Math.abs(wrapAngle(rawEmission - clamped)) <= 15) {
-          this.drag = { type: 'handle', id: jl.id };
+          this.drag = { type: 'handle', id: jl.id, origAngle: jl.angle };
           jl.angle = angleFromHandle(jl, { x, y });
           this.started = true;
           this.emit('pickup', { id: jl.id, type: 'handle' });
@@ -847,7 +916,7 @@ export class BeamSession {
         }
       }
       if (zone === 'core' && jl.draggable !== false) {
-        this.drag = { type: 'core', id: jl.id, dx: jl.x - x, dy: jl.y - y };
+        this.drag = { type: 'core', id: jl.id, dx: jl.x - x, dy: jl.y - y, origX: jl.x, origY: jl.y };
         this.started = true;
         this.fx.showBubble(jl.x, jl.y, elementBriefLabel(jl), '#F4ECE0', 1.4);
         this.emit('pickup', { id: jl.id, type: 'core' });
@@ -864,6 +933,8 @@ export class BeamSession {
       id: picked.el.id,
       dx: picked.el.x - x,
       dy: picked.el.y - y,
+      origX: picked.el.x,
+      origY: picked.el.y,
       px: x,
       py: y,
     };
@@ -915,9 +986,69 @@ export class BeamSession {
   }
 
   pointerUp() {
+    if (this.drag && this.drag.type !== 'handle' && (this.scene.movers || []).length) {
+      const boxes = moverSweepBoxes(this.scene.movers);
+      const el =
+        this.lightById(this.drag.id) ||
+        (this.scene.prisms || []).find((p) => p.id === this.drag.id) ||
+        (this.scene.filters || []).find((f) => f.id === this.drag.id) ||
+        (this.scene.combiners || []).find((m) => m.id === this.drag.id);
+      if (el && this.drag.origX !== undefined && this.drag.origY !== undefined) {
+        const r = elementRadius(el);
+        const inside = boxes.some((b) => circleIntersectsBox(el.x, el.y, r, b));
+        if (inside) {
+          el.x = this.drag.origX;
+          el.y = this.drag.origY;
+          this.showFeedback('给挡板留出轨道', 2.0);
+        }
+      }
+    }
     this.drag = null;
     this.snapped = false;
     this.snappedId = null;
+  }
+
+  /**
+   * 阶段感知提示目标：按锁存门开启情况拆分 solution 前后段，
+   * 同时返回 move 坐标圆与 angle 摇杆目标角（避免混合关漏画或同灯双终点冲突）。
+   */
+  activeHintTargets() {
+    const sol = this.level.solution || [];
+    if (!sol.length) {
+      return {
+        moves: (this.scene.snapPoints || []).map((pt) => ({ id: null, x: pt.x, y: pt.y })),
+        angles: [],
+      };
+    }
+    // 拆分出以 wait 为边界的阶段
+    const latchGates = (this.scene.gates || []).filter((g) => (g.kind || 'latch') === 'latch');
+    const allLatchOpen = latchGates.every((g) => {
+      const st = this.gateState(g.id);
+      return !!(st && st.open);
+    });
+    const phases = [];
+    let cur = [];
+    for (const s of sol) {
+      if (s.wait) {
+        if (cur.length) phases.push(cur);
+        cur = [];
+      } else {
+        cur.push(s);
+      }
+    }
+    if (cur.length) phases.push(cur);
+    let chosen;
+    if (phases.length <= 1) chosen = phases[0] || [];
+    else if (allLatchOpen) chosen = phases[phases.length - 1];
+    else chosen = phases[0];
+
+    const moves = [];
+    const angles = [];
+    for (const st of chosen) {
+      if (st.move) moves.push({ id: st.move, x: st.x, y: st.y });
+      if (st.angle) angles.push({ id: st.angle, deg: st.deg });
+    }
+    return { moves, angles };
   }
 
   /** 渲染层用的颜色辅助：目标当前是否被正确色光点亮 */
@@ -935,11 +1066,12 @@ export class BeamSession {
     return { limit: 0, left: 0, elapsed: this.elapsed };
   }
 
-  /** 供测试/调试：直接摆一个元素到坐标 */
+  /** 供测试/调试：直接摆一个可拖动元素到坐标（固定件不可被偷移） */
   place(id, x, y) {
     for (const list of [this.scene.lights, this.scene.prisms, this.scene.filters, this.scene.combiners]) {
       const el = (list || []).find((e) => e.id === id);
       if (el) {
+        if (el.draggable === false) return false;
         el.x = x;
         el.y = y;
         return true;

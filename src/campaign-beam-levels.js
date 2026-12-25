@@ -35,16 +35,17 @@ const tutorial = (steps) => ({ steps });
 const T25 = Math.tan((25 * Math.PI) / 180); // 0.4663076581549986
 
 export const CAMPAIGN_CHAPTERS = [
-  { id: 'classic', name: '投影入门', range: [1, 19] },
-  { id: 'prism', name: '棱镜折反', range: [20, 26] },
-  { id: 'filter', name: '滤镜染光', range: [27, 33] },
-  { id: 'gate', name: '机关联动', range: [34, 40] },
-  { id: 'aim', name: '摇杆控向', range: [41, 47] },
-  { id: 'spectrum', name: '色散合光', range: [48, 54] },
-  { id: 'finale', name: '万象终章', range: [55, 60] },
+  { id: 'classic', name: '投影初章', range: [1, 19] },
+  { id: 'optics', name: '光学入门', range: [20, 30] },
+  { id: 'paths', name: '分路', range: [31, 35] },
+  { id: 'relay', name: '联动', range: [36, 40] },
+  { id: 'spectrum', name: '汇色', range: [41, 45] },
+  { id: 'orbit', name: '星轨', range: [46, 50] },
+  { id: 'bridge', name: '虹桥', range: [51, 55] },
+  { id: 'finale', name: '万象', range: [56, 60] },
 ];
 
-export const CAMPAIGN_BEAM_LEVELS = [
+const SOURCE = [
   /* ==================== 模块一 · 棱镜折反（Lv 20–26） ==================== */
   {
     id: 20,
@@ -2077,3 +2078,280 @@ export const CAMPAIGN_BEAM_LEVELS = [
     ],
   },
 ];
+
+/* ==================== 主线 20–60 关融合编排配方 ==================== */
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const src = (id) => clone(SOURCE.find((l) => l.id === id));
+
+const ORDER = [
+  // 20–30 光学入门（11 关）
+  20, 21, 25, 27, 28, 34, 35, 38, 41, 48, 52,
+  // 31–35 分路
+  28, 23, 29, 50, 37,
+  // 36–40 联动
+  42, 45, 39, 43, 40,
+  // 41–45 汇色
+  51, 44, 57, 55, 46,
+  // 46–50 星轨
+  33, 47, 59, 24, 53,
+  // 51–55 虹桥
+  30, 36, 56, 22, 58,
+  // 56–60 万象
+  26, 35, 49, 54, 60,
+];
+
+const MOVERS = {
+  35: [350, 440, 'y'],
+  37: [300, 450, 'x'],
+  40: [220, 530, 'x'],
+  43: [290, 640, 'y'],
+  45: [580, 565, 'x'],
+  48: [220, 550, 'x'],
+  52: [260, 500, 'x'],
+  55: [580, 470, 'x'],
+  57: [510, 510, 'x'],
+};
+
+function shutter([x, y, axis]) {
+  const a = axis === 'x' ? 12 : 16;
+  const b = axis === 'x' ? 16 : 12;
+  return {
+    id: 'mv0',
+    shape: [
+      { x: -a, y: -b },
+      { x: a, y: -b },
+      { x: a, y: b },
+      { x: -a, y: b },
+    ],
+    path: [-60, 60].map((d) => ({
+      x: x + (axis === 'x' ? d : 0),
+      y: y + (axis === 'y' ? d : 0),
+    })),
+    mode: 'pingpong',
+    period: 12,
+    phase: 0.25,
+  };
+}
+
+const META = {
+  20: { name: '初折', chapter: 'optics', diff: 1, hint: '把 45° 棱镜拖进光路，让白光向上绕过石墙。' },
+  21: { name: '直角两折', chapter: 'optics', diff: 2, hint: '先铺水平光路，再用 45° 棱镜把光折向水晶。' },
+  22: { name: '一分为二', chapter: 'optics', diff: 1, hint: '拖入分光棱镜，直行不丢的同时另开支路点亮双晶。' },
+  23: { name: '初染丹砂', chapter: 'optics', diff: 1, hint: '把红滤镜 △ 放进白光里，染红点亮红水晶。' },
+  24: { name: '辨色截断', chapter: 'optics', diff: 2, hint: '先移走上路挡光的红片，再给下路放上黄片 ✦。' },
+  25: { name: '叩门', chapter: 'optics', diff: 2, hint: '同一面镜先照开左锁存门，再移到右边照亮水晶。' },
+  26: { name: '彩锁长明', chapter: 'optics', diff: 2, hint: '分光持续供光并用红滤镜保持常亮门开启。' },
+  27: { name: '移轨借光', chapter: 'optics', diff: 1, hint: '放下分光镜照亮开关，滑轨棱镜会自动推入光路。' },
+  28: { name: '拨云寻向', chapter: 'optics', diff: 1, hint: '拨动灯座外柄到下方 -90° 刻度，松手即自锁。' },
+  29: { name: '虹现三色', chapter: 'optics', diff: 1, hint: '把色散棱镜拖进白光，一拆三同时点亮红黄蓝。' },
+  30: { name: '双星合紫', chapter: 'optics', diff: 2, hint: '拖动合光晶格放在红蓝交点上，合成紫光 ✡。' },
+
+  31: { name: '各赴一岸', chapter: 'paths', diff: 2, parTime: 24, hint: '上路转镜并染红亮红晶，下路直行染蓝亮蓝晶。' },
+  32: { name: '镜背避暗', chapter: 'paths', diff: 3, hint: '90° 镜只反亮银面，选对朝向的两镜完成上折再右折。' },
+  33: { name: '先分后染', chapter: 'paths', diff: 4, hint: '先用白光分光拆成两路，再分别挂红、蓝滤镜。' },
+  34: { name: '熔金生橙', chapter: 'paths', diff: 2, hint: '色散分出红黄蓝，折红光与黄光在晶格合成橙光 ☀。' },
+  35: { name: '双门候影', chapter: 'paths', diff: 4, hint: '先开外门锁存，趁动板让开充第二锁，再撤回首镜直射亮晶。' },
+
+  36: { name: '调角染光', chapter: 'relay', diff: 2, hint: '先拨摇杆 -45° 绕开横墙，再接 45° 棱镜与蓝滤镜。' },
+  37: { name: '双角渡影', chapter: 'relay', diff: 3, hint: '右蓝路先定好作参照，左红路等移动阴影让开。' },
+  38: { name: '彩盾迷津', chapter: 'relay', diff: 4, hint: '上路红光破盾亮红晶，下路蓝光分光常亮守门亮蓝晶。' },
+  39: { name: '扫光启闸', chapter: 'relay', diff: 2, hint: '先左拨摇杆 -135° 开锁存门，再右拨 -45° 穿门亮晶。' },
+  40: { name: '机关密室', chapter: 'relay', diff: 4, hint: '趁窗口照左门并推滑轨镜，再复用分光配合蓝片守常亮门。' },
+
+  41: { name: '翠羽合绿', chapter: 'spectrum', diff: 2, hint: '红支路先开红锁存门，黄+蓝汇入晶格合绿 ❖ 穿门。' },
+  42: { name: '殊途同归', chapter: 'spectrum', diff: 3, hint: '双解：左路拨 -150° 开门再 -135° 挂红片，或右路拨 -45° 补镜挂红片。' },
+  43: { name: '双灯融光', chapter: 'spectrum', diff: 4, hint: '蓝光分光兼顾守门与合色，黄光入可动晶格合绿穿门，避开动板。' },
+  44: { name: '拨虹分彩', chapter: 'spectrum', diff: 2, hint: '色散镜已就位，拨动摇杆对准 -90° 一次点亮红黄蓝。' },
+  45: { name: '三折定角', chapter: 'spectrum', diff: 5, hint: '拨 -90° 补入中镜打通 3 折，挂黄片并等动板让开。' },
+
+  46: { name: '三原色殿', chapter: 'orbit', diff: 2, hint: '双白灯配分光出三路，分别挂红、黄、蓝滤镜亮三晶。' },
+  47: { name: '璇玑转影', chapter: 'orbit', diff: 3, hint: '先左拨 -135° 开门并推滑轨镜，再右拨 -45° 挂蓝片亮晶。' },
+  48: { name: '破晓前夜', chapter: 'orbit', diff: 4, hint: '灯芯先左移挂红片趁窗口开门推滑镜，再右移挂蓝片穿门亮晶。' },
+  49: { name: '三折穿云', chapter: 'orbit', diff: 2, hint: '首镜已固定，补入两面 90° 镜从右侧绕入中央石室。' },
+  50: { name: '霓虹双合', chapter: 'orbit', diff: 5, hint: '黄光分光分赴左右，分别与红、蓝同步合出橙 ☀ 和绿 ❖。' },
+
+  51: { name: '同晶异路', chapter: 'bridge', diff: 3, parTime: 32, hint: '主灯两折染红绕壁，第二灯染蓝直上，两束光直接在紫晶合色。' },
+  52: { name: '破盾启门', chapter: 'bridge', diff: 4, hint: '趁移动挡板让开先黄光破盾，再移分光配合蓝片守门亮蓝晶。' },
+  53: { name: '镜门合紫', chapter: 'bridge', diff: 5, hint: '先拨 -120° 挂红片开红门，再拨正 -90° 色散引红蓝合紫穿门。' },
+  54: { name: '风过回廊', chapter: 'bridge', diff: 2, hint: '用两颗 45° 棱镜折出 Z 字通道绕过双墙。' },
+  55: { name: '三折虹桥', chapter: 'bridge', diff: 5, hint: '蓝光破盾并推滑轨镜就位，红黄合橙折上等待动板让开。' },
+
+  56: { name: '折分三星', chapter: 'finale', diff: 3, hint: '保留直行支路，向上再分一次光并右折点亮三颗星。' },
+  57: { name: '一守一行', chapter: 'finale', diff: 4, parTime: 36, hint: '左灯红光持续守门，右灯移芯到蓝路调 -90° 并挂蓝片亮蓝晶。' },
+  58: { name: '紫殿长明', chapter: 'finale', diff: 5, parTime: 42, hint: '第二灯挂蓝片持续守门，主灯色散并引红蓝入晶格合紫。' },
+  59: { name: '七彩回廊', chapter: 'finale', diff: 2, hint: '色散镜已就位且蓝路自动开门，摆入斜镜把红光折下与黄合橙。' },
+  60: { name: '万象归光', chapter: 'finale', diff: 5, parTime: 48, hint: '右灯黄光常亮守桥，主灯先 -120° 染红开门，再 -90° 色散合绿穿门。' },
+};
+
+const zone = (id, acceptId, x, y) => ({ id, acceptId, x, y, r: 36, snapRadius: 24 });
+const dragStep = (toast, id, x, y, idx, completeWhen) => ({
+  toast,
+  gesture: { id, to: { x, y } },
+  dashedZones: [zone(`z${idx}`, id, x, y)],
+  completeWhen,
+});
+
+const TUTORIALS = {
+  20: tutorial([dragStep('把棱镜拖进光路', 'p0', 360, 640, 0, 'allLit')]),
+  21: tutorial([
+    dragStep('先让光右拐', 'p0', 160, 580, 0, 'any:inZone:p0:z0|allLit'),
+    dragStep('再把光折向水晶', 'p1', 420, 580, 1, 'allLit'),
+  ]),
+  22: tutorial([dragStep('在这里分出第二束光', 'p0', 340, 660, 0, 'allLit')]),
+  23: tutorial([dragStep('把红滤镜放进白光', 'f0', 340, 620, 0, 'allLit')]),
+  24: tutorial([
+    dragStep('移开红片，让蓝光通过', 'f_red', 500, 930, 0, 'any:crystal:c0:lit|allLit'),
+    dragStep('下路放黄片', 'f_yellow', 360, 720, 1, 'allLit'),
+  ]),
+  25: tutorial([
+    dragStep('先照左锁，等门打开', 'p0', 260, 740, 0, 'any:gate:g0:opened|allLit'),
+    dragStep('把同一面镜移到右边', 'p0', 530, 740, 1, 'allLit'),
+  ]),
+  26: tutorial([
+    dragStep('分一束光给上方机关', 'p0', 320, 620, 0, 'any:inZone:p0:z0|gate:g0:opened|allLit'),
+    dragStep('给支路染红，留在这里', 'f_red', 320, 500, 1, 'any:gate:g0:opened|allLit'),
+  ]),
+  27: tutorial([dragStep('照亮开关，让镜子滑入光路', 'p0', 260, 660, 0, 'any:gate:g_slide:opened|allLit')]),
+  28: tutorial([
+    {
+      toast: '把外柄拨到下方刻度',
+      gesture: { id: 'l0', fromHandle: true, targetAngle: -90, to: { x: 360, y: 1056 } },
+      completeWhen: 'allLit',
+    },
+  ]),
+  29: tutorial([dragStep('让白光穿过色散镜', 'p0', 340, 640, 0, 'allLit')]),
+  30: tutorial([dragStep('把晶格放在红蓝交点', 'm0', 360, 540, 0, 'allLit')]),
+};
+
+function make(n) {
+  const sourceId = ORDER[n - 20];
+  const l = src(sourceId);
+  const mv = (move, x, y) => ({ move, x, y });
+  const turn = (angle, deg) => ({ angle, deg });
+  const light = (id, x, y, angle) => ({ id, x, y, angle, color: 7, draggable: false });
+  const filter = (id, x, y, color) => ({ id, x, y, r: 28, color, draggable: true });
+  const guard = (x, y, c, bx, by, w, h) => {
+    l.blocks.push({
+      id: 'guardDoor',
+      isDoor: true,
+      doorLabel: '常门',
+      poly: [
+        { x: bx, y: by },
+        { x: bx + w, y: by },
+        { x: bx + w, y: by + h },
+        { x: bx, y: by + h },
+      ],
+    });
+    l.gates.push({
+      id: 'guard',
+      kind: 'hold',
+      x,
+      y,
+      r: 28,
+      requiredColor: c,
+      chargeTime: 0.5,
+      holdGrace: 0.3,
+      actions: [{ type: 'openDoor', targetBlockId: 'guardDoor' }],
+    });
+  };
+
+  l.id = n;
+  l.sourceId = sourceId;
+  l.mode = 'beam';
+  l.hold = 3;
+  l.timeLimit = 0;
+
+  if (n > 30) delete l.tutorial;
+  if (n === 24) {
+    Object.assign(l.filters.find((f) => f.id === 'f_red'), { x: 275, y: 480 });
+    Object.assign(l.filters.find((f) => f.id === 'f_blue'), { x: 420, y: 480, draggable: false });
+    l.solution = [mv('f_red', 500, 930), mv('f_yellow', 360, 720)];
+  }
+  if (n === 31) {
+    l.key = 'join-two-lanes';
+    l.lights = [light('A', 110, 540, 0), light('B', 110, 760, 0)];
+    l.prisms = [{ id: 'turn', kind: 'reflect90', x: 210, y: 940, angle: 135, r: 30, draggable: true }];
+    l.filters = [filter('fr', 360, 940, 1), filter('fb', 510, 940, 4)];
+    l.crystals = [
+      { id: 'cr', x: 410, y: 290, r: 28, requiredColor: 1 },
+      { id: 'cb', x: 610, y: 760, r: 28, requiredColor: 4 },
+    ];
+    l.solution = [mv('turn', 410, 540), mv('fr', 410, 410), mv('fb', 370, 760)];
+  }
+  if (n === 42) {
+    l.alternateSolution = [turn('l0', -150), { wait: 0.9 }, turn('l0', -135), mv('f_red', 160, 600)];
+  }
+  if (n === 44) {
+    l.prisms[0].draggable = false;
+    l.solution = l.solution.slice(0, 1);
+  }
+  if (n === 49) {
+    Object.assign(l.prisms[0], { x: 130, y: 360, draggable: false });
+    l.solution.shift();
+  }
+  if (n === 51) {
+    l.key = 'join-purple-target';
+    l.lights.push(light('B', 610, 980, -90));
+    l.filters.push(filter('fb', 450, 1040, 4));
+    l.crystals[0].requiredColor = 5;
+    l.solution.push(mv('fb', 610, 870));
+  }
+  if (n === 57) {
+    l.key = 'join-two-keepers';
+    l.blocks = [];
+    l.gates = [];
+    l.prisms = [];
+    l.lights = [
+      light('A', 150, 960, -90),
+      {
+        ...light('B', 380, 950, -120),
+        draggable: true,
+        joystick: true,
+        angleRange: [-135, -45],
+        snapAngles: [-90, -45],
+        bounds: { x0: 340, x1: 560, y0: 940, y1: 980 },
+      },
+    ];
+    l.filters = [filter('fr', 250, 800, 1), filter('fb', 630, 780, 4)];
+    l.crystals = [{ id: 'cb', x: 510, y: 290, r: 28, requiredColor: 4 }];
+    guard(150, 380, 1, 440, 395, 140, 28);
+    l.solution = [mv('fr', 150, 640), { wait: 0.8 }, mv('B', 510, 950), turn('B', -90), mv('fb', 510, 700)];
+  }
+  if (n === 58) {
+    l.key = 'join-purple-guard';
+    l.lights.push(light('B', 96, 530, -90));
+    l.filters.push(filter('fb', 96, 920, 4));
+    guard(96, 270, 4, 296, 396, 128, 24);
+    l.solution.unshift(mv('fb', 96, 390), { wait: 0.8 });
+  }
+  if (n === 59) {
+    Object.assign(l.prisms[0], { x: 220, y: 620, draggable: false });
+    l.solution.shift();
+  }
+  if (n === 60) {
+    l.key = 'join-last';
+    l.lights.push(light('B', 638, 980, -90));
+    l.filters.push(filter('fy', 490, 1010, 2));
+    guard(638, 300, 2, 395, 680, 84, 24);
+    l.solution.unshift(mv('fy', 638, 500), { wait: 0.8 });
+  }
+  if (n === 35) l.solution[3].wait = 3;
+  if (n === 40 || n === 48 || n === 52) {
+    const w = l.solution.find((a) => a.wait);
+    if (w) w.wait = n === 52 ? 3 : 3.5;
+  }
+  if (MOVERS[n]) l.movers = [shutter(MOVERS[n])];
+
+  const meta = META[n];
+  l.name = meta.name;
+  l.chapter = meta.chapter;
+  l.designDifficulty = meta.diff;
+  l.hint = meta.hint;
+  if (meta.parTime) l.parTime = meta.parTime;
+  l.snapPoints = l.solution.filter((s) => s.move).map(({ x, y }) => ({ x, y }));
+  if (TUTORIALS[n]) l.tutorial = clone(TUTORIALS[n]);
+  return l;
+}
+
+export const CAMPAIGN_BEAM_LEVELS = ORDER.map((_, i) => make(i + 20));

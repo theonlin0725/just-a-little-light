@@ -76,7 +76,7 @@ function evalInZone(step, ctx, lightId, zoneId) {
   const light = findLight(ctx, lightId);
   const zone = findZone(step, ctx, zoneId);
   if (!light || !zone) return false;
-  return Math.hypot(light.x - zone.x, light.y - zone.y) <= (zone.r || zone.snapRadius || 0);
+  return Math.hypot(light.x - zone.x, light.y - zone.y) <= (zone.snapRadius ?? zone.r ?? 0);
 }
 
 function evalAngleNear(ctx, lightId, deg, tol) {

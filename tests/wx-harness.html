@@ -47,13 +47,16 @@
   let adInstance = null;
   let adFailNextShows = 0;
 
+  const shareLog = { menu: 0, onFriend: 0, onTimeline: 0, calls: [], friendCb: null, timelineCb: null };
   window.wx = {
     __fire(kind, ev) { handlers[kind].forEach((f) => f(ev)); },
     __adLog: adLog,
+    __shareLog: shareLog,
     __store: store,
     __sys: sys,
     getSystemInfoSync: () => sys,
     getWindowInfo: () => sys,
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } }),
     __setSize(w, h) { sys.windowWidth = w; sys.windowHeight = h; sys.screenWidth = w; sys.screenHeight = h; sys.safeArea = { top: 47, bottom: h - 34, left: 0, right: w }; },
     getMenuButtonBoundingClientRect: () => ({ top: 54, bottom: 86, left: 291, right: 383, width: 92, height: 32 }),
     createCanvas() {
@@ -78,9 +81,10 @@
     onWindowResize: (f) => handlers.resize.push(f),
     getStorageSync: (k) => (k in store ? store[k] : ''),
     setStorageSync: (k, v) => { store[k] = v; },
-    showShareMenu() {},
-    onShareAppMessage() {},
-    shareAppMessage() {},
+    showShareMenu() { shareLog.menu++; },
+    onShareAppMessage(cb) { shareLog.onFriend++; shareLog.friendCb = cb; },
+    onShareTimeline(cb) { shareLog.onTimeline++; shareLog.timelineCb = cb; },
+    shareAppMessage(opts) { shareLog.calls.push(opts); },
     canvasToTempFilePath(o) { o.success && o.success({ tempFilePath: 'tmp.png' }); },
     saveImageToPhotosAlbum(o) { o.success && o.success(); },
     createRewardedVideoAd(opts) {
@@ -171,6 +175,8 @@ window.addEventListener('unhandledrejection', (e) => {
     ok(c && c.width === Math.round(390 * L.dpr) && c.height === Math.round(844 * L.dpr),
       `画布按 DPR(${L.dpr}) 放大 ${c && c.width}x${c && c.height}`);
     ok(L.dpr <= 2, `微信端默认 standard 档，DPR 上限 2（实际 ${L.dpr}）`);
+    // 先等一帧 rAF 确保首帧完成绘制（避免 headless 采样到未画完的空白画布）
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     // 真的去数像素：非背景像素的包围盒必须落在内容矩形里且居中
     // 首帧可能在淡入，采样不到就重试几次，避免偶发失败
     const PW = 160, PH = 346;
@@ -309,9 +315,15 @@ window.addEventListener('unhandledrejection', (e) => {
     ok(game.__rewardedRetry && wx.__adLog.load > loadsBefore && wx.__adLog.show >= showsBefore + 2, 'show 失败后 load→show 重试成功并发奖');
     ok(wx.__adLog.created === 1 && wx.__adLog.onCloseBind === 1 && wx.__adLog.onErrorBind === 1, '全流程按 adUnitId 单例复用且只绑定一次监听');
 
-    // 光学挑战关第 22 关：第 2 级目标落点看广告解锁并写入 wx 主存档
+    // 原生双菜单转发注册检查
+    ok(wx.__shareLog.menu >= 1 && wx.__shareLog.onFriend === 1 && wx.__shareLog.onTimeline === 1, '微信原生好友+朋友圈菜单一次性注册');
+    const playPayload = wx.__shareLog.friendCb && wx.__shareLog.friendCb();
+    ok(playPayload && playPayload.query === 'level=13', '游玩中转发 payload 使用白名单 query=level=13');
+
+    // 光学挑战关第 31 关（index 30）：第 2 级目标落点看广告解锁并写入隔离 dev 存档
+    const SAVE_KEY = 'projection.save.dev.v1';
     game.save.unlocked = 59;
-    game.startLevel(21);
+    game.startLevel(30);
     game.activate('hint');
     const bRow = game.hintRow(1);
     tap(bRow.x + 40, bRow.y + bRow.h / 2);
@@ -319,7 +331,7 @@ window.addEventListener('unhandledrejection', (e) => {
     await wait(20);
     window.__ad().__close({ isEnded: true });
     await wait(60);
-    ok(game.beam.hintRings === true && wx.__store['projection.save.v3'] && wx.__store['projection.save.v3'].includes('"22":true'), '微信端光学挑战关看完广告解锁落点并写入主存档');
+    ok(game.beam.hintRings === true && wx.__store[SAVE_KEY] && wx.__store[SAVE_KEY].includes('"31":true'), '微信端光学挑战关看完广告解锁落点并写入存档');
 
     // 切到 safe 应该降低 backing，但布局矩形仍然铺满
     const q1 = qa.setQuality('safe');
@@ -342,14 +354,14 @@ window.addEventListener('unhandledrejection', (e) => {
     wx.__fire('resize', {});
     await wait(80);
 
-    // 存档：走 wx 存储（装备皮肤会立即持久化）
+    // 存档：走 wx 存储（装备皮肤会立即持久化到 dev 隔离键）
     game.save.skins.unlocked.push('azure');
     game.equipSkin('azure');
-    const raw = wx.__store['projection.save.v3'];
+    const raw = wx.__store[SAVE_KEY];
     ok(!!raw && raw.includes('azure'), `存档写入 wx 存储（${Object.keys(wx.__store).join(',') || '空'}）`);
     ok(game.skin.id === 'azure', '切换皮肤后立即生效');
 
-    // 主线 60 关统一融合验证：无独立 V2 按钮、第 20 关初折 / 第 49 关虹现合紫 / 统一底栏 & 统一主存档
+    // 主线 60 关统一融合验证：无独立 V2 按钮、第 20 关初折 / 第 58 关紫殿长明 / 统一底栏 & 隔离存档
     ok(!game.ui.beam, '微信端首页无独立 V2 按钮');
     game.save.unlocked = 59;
     game.startLevel(19);
@@ -357,19 +369,37 @@ window.addEventListener('unhandledrejection', (e) => {
     game.beam.place('p0', 360, 640);
     game.beam.started = true;
     for (let i = 0; i < 240; i++) game.update(1 / 60);
-    ok(game.phase === 'win' && !!wx.__store['projection.save.v3'], '微信端光学第 20 关保持 3 秒通关并写入主存档');
+    ok(game.phase === 'win' && !!wx.__store[SAVE_KEY], '微信端光学第 20 关保持 3 秒通关并写入存档');
 
-    game.startLevel(48);
-    ok(game.mode === 'beam' && game.level.name === '虹现合紫', '微信端进入主线第 49 关（虹现合紫）');
-    game.beam.place('p_disp', 360, 880);
-    game.beam.place('p_left', 239, 620);
-    game.beam.place('p_right', 481, 620);
-    game.beam.started = true;
-    for (let i = 0; i < 220; i++) game.update(1 / 60);
+    // 主动转发箭头：命中 (582, 420)
+    const beforeShare = wx.__shareLog.calls.length;
+    tap(582, 420);
+    ok(wx.__shareLog.calls.length === beforeShare + 1 && wx.__shareLog.calls[beforeShare].query === 'level=20', '结算卡右上角转发箭头调用 shareAppMessage 且带 level=20');
+
+    game.startLevel(57);
+    ok(game.mode === 'beam' && game.level.name === '紫殿长明', '微信端进入主线第 58 关（紫殿长明）');
+    for (const st of game.beam.level.solution || []) {
+      if (st.move) game.beam.place(st.move, st.x, st.y);
+      if (st.angle) game.beam.setAngle(st.angle, st.deg);
+      if (st.wait) { for (let k = 0; k < Math.ceil(st.wait * 60); k++) game.update(1 / 60); }
+      else game.update(1 / 60);
+    }
+    for (let i = 0; i < 240; i++) game.update(1 / 60);
     ok(game.phase === 'win', '微信端合光关合成紫光并保持 3 秒通关');
 
+    // 隔离 ADMIN 实例不污染普通存档
+    const beforeNormal = wx.__store[SAVE_KEY];
+    qa.unlockAll();
+    ok(qa.testAccess && qa.testAccess.isAdmin && qa.game.isUnlocked(59), 'QA 进入隔离 ADMIN 视角并解锁全部 60 关');
+    qa.game.startLevel(59);
+    qa.game.winFromBeam({ time: 10, stars: 3 });
+    ok(wx.__store[SAVE_KEY] === beforeNormal, 'ADMIN 视角通关绝不污染普通存档');
+    qa.exitAdmin();
+    ok(!qa.testAccess.isAdmin, '退出 ADMIN 恢复普通视角');
+
     game.goHome();
-    ok(game.mode === 'classic' && game.phase === 'title', '微信端返回主线首页');
+    const homePayload = wx.__shareLog.friendCb && wx.__shareLog.friendCb();
+    ok(game.mode === 'classic' && game.phase === 'title' && homePayload && homePayload.query === 'from=menu', '微信端返回主线首页且转发 query=from=menu');
   }
 
   const pass = out.filter((l) => l.startsWith('PASS')).length;

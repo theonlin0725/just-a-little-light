@@ -111,10 +111,15 @@ for (let i = 0; i < LEVELS.length; i++) {
   g.save.unlocked = i;
   g.startLevel(i);
 
-  // 1) 不操作不能自动通关
-  for (let k = 0; k < 60; k++) g.update(STEP);
+  // 1) 不操作不能自动通关（静态 4s；动态至少两个运动周期 24s）
+  const hasMovers = !!(lv.movers && lv.movers.length);
+  const idleSec = hasMovers ? 24 : 4;
+  for (let k = 0; k < Math.round(idleSec / STEP); k++) {
+    g.update(STEP);
+    if (g.phase === 'win') break;
+  }
   const autoWin = g.phase === 'win';
-  ok(!autoWin, `第 ${lv.id} 关 ${lv.name} 开局不操作不会通关`);
+  ok(!autoWin, `第 ${lv.id} 关 ${lv.name} 开局不操作 ${idleSec}s 不会通关`);
 
   if (lv.mode === 'beam') {
     // 2) 检查元件边界（不与底部 5 键栏 y >= 1128 重叠）
@@ -129,7 +134,7 @@ for (let i = 0; i < LEVELS.length; i++) {
     }
     ok(!oob, `第 ${lv.id} 关 ${lv.name} 元件均在安全画板内（不压底栏）${oob ? ' -> ' + oob : ''}`);
 
-    // 3) 按解步骤操作
+    // 3) 按解步骤操作（动关留 12s 等待周期窗）
     for (const st of lv.solution || []) {
       if (st.move) g.beam.place(st.move, st.x, st.y);
       if (st.angle) g.beam.setAngle(st.angle, st.deg);
@@ -140,9 +145,26 @@ for (let i = 0; i < LEVELS.length; i++) {
         g.update(STEP);
       }
     }
-    const t = holdUntilWin(g, 6);
+    const t = holdUntilWin(g, hasMovers ? 12 : 6);
     rows.push({ id: lv.id, name: lv.name, mode: 'beam', win: g.phase === 'win', t });
     ok(g.phase === 'win', `第 ${lv.id} 关 ${lv.name} [光学] 解步骤通关（${t.toFixed(2)}s）`);
+    if (lv.tutorial) {
+      ok(g.beam.tutorial.done === true, `第 ${lv.id} 关 ${lv.name} 教学引导在通关前自然完成`);
+    }
+    if (lv.alternateSolution) {
+      const ga = new Game();
+      ga.save.unlocked = i;
+      ga.startLevel(i);
+      for (const st of lv.alternateSolution) {
+        if (st.move) ga.beam.place(st.move, st.x, st.y);
+        if (st.angle) ga.beam.setAngle(st.angle, st.deg);
+        if (st.wait) {
+          for (let k = 0; k < Math.ceil(st.wait / STEP); k++) ga.update(STEP);
+        } else ga.update(STEP);
+      }
+      holdUntilWin(ga, hasMovers ? 12 : 6);
+      ok(ga.phase === 'win', `第 ${lv.id} 关 ${lv.name} 副解路线也可通关`);
+    }
     if (lv.id === 60) {
       g.next();
       ok(g.phase === 'title', '第 60 关通关后 next() 回到首页');
@@ -156,7 +178,7 @@ for (let i = 0; i < LEVELS.length; i++) {
     for (let li = 0; li < g.lights.length; li++) dragLightTo(g, li, goals[li].x, goals[li].y);
     if (lv.id === 1) {
       g.update(STEP);
-      ok(g.classicTut.index === 1, '第 1 关全亮后自动推进到第 2 步「稳住 3 秒即可通关」');
+      ok(g.classicTut.index === 1 && !g.classicTut.steps[1].toast, '第 1 关全亮后静默推进至第 2 步（无多余结语）');
     }
     const t = holdUntilWin(g);
     rows.push({ id: lv.id, name: lv.name, mode: 'classic', win: g.phase === 'win', t });

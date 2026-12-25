@@ -8,6 +8,7 @@
 //   * 局内彻底去除 9–10px 常驻中文元件标签，改用图形语言与瞬态轻气泡。
 
 import { VIEW } from './levels-live.js';
+import { BEAM_FRAME } from './beam-view.js';
 import {
   COLOR,
   angleToDir,
@@ -297,7 +298,8 @@ function drawPlayboardFrame(ctx, s, themeId) {
 function drawBlock(ctx, block, themeId, time) {
   const poly = block.poly || block;
   if (!poly || poly.length < 3) return;
-  const isDoor = !!(block.isDoor || block.id === 'door' || block.id === 'door2' || block.id === 'shield');
+  const isMover = !!block.isMover;
+  const isDoor = !isMover && !!(block.isDoor || block.id === 'door' || block.id === 'door2' || block.id === 'shield');
   const box = polyBounds(poly);
 
   if (themeId === 'b' && isDoor) {
@@ -414,19 +416,25 @@ function drawBlock(ctx, block, themeId, time) {
     }
     ctx.fillStyle = wg;
     ctx.fill();
-    ctx.strokeStyle = themeId === 'b' ? 'rgba(74, 200, 217, 0.48)' : 'rgba(142, 184, 224, 0.34)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = isMover
+      ? 'rgba(140, 224, 245, 0.72)'
+      : themeId === 'b'
+      ? 'rgba(74, 200, 217, 0.48)'
+      : 'rgba(142, 184, 224, 0.34)';
+    ctx.lineWidth = isMover ? 2 : 1.4;
     ctx.stroke();
   }
 
   ctx.clip();
   ctx.strokeStyle = isDoor
     ? 'rgba(239, 204, 134, 0.14)'
+    : isMover
+    ? 'rgba(140, 224, 245, 0.22)'
     : themeId === 'b'
     ? 'rgba(143, 245, 223, 0.08)'
     : 'rgba(165, 205, 245, 0.09)';
-  ctx.lineWidth = 4;
-  for (let x = box.minX - box.h; x < box.maxX + box.h; x += 22) {
+  ctx.lineWidth = isMover ? 2 : 4;
+  for (let x = box.minX - box.h; x < box.maxX + box.h; x += isMover ? 12 : 22) {
     ctx.beginPath();
     ctx.moveTo(x, box.minY);
     ctx.lineTo(x + box.h, box.maxY);
@@ -658,13 +666,11 @@ function drawElementBase(ctx, el, time, isDragging, isSnapped, themeId, anim) {
 /* ---------------- 光学元件（完全图形化，彻底去除 9–10px 常驻字） ---------------- */
 
 function elementScale(el, themeId, anim) {
+  // 月影主线锁定固定 1：取消吸附振荡与缩放弹跳
+  if (themeId === 'a') return 1;
   let sc = 1;
   if (themeId === 'c' && el.draggable !== false && anim) {
     sc *= 1 + anim.lift * 0.08;
-  }
-  if (anim && anim.bounce > 0) {
-    const u = 1 - anim.bounce / 0.22;
-    sc *= 1 + Math.sin(u * Math.PI * 2) * 0.10 * (anim.bounce / 0.22);
   }
   return sc;
 }
@@ -799,10 +805,9 @@ function drawFilter(ctx, f, time, isDragging, isSnapped, themeId, anim) {
   const color = toMask(f.color);
   const r = elementRadius(f);
   const sc = elementScale(f, themeId, anim);
-  const shakeX = anim && anim.shake > 0 ? Math.sin(time * 55) * 4 * (anim.shake / 0.28) : 0;
 
   ctx.save();
-  ctx.translate(f.x + shakeX, f.y);
+  ctx.translate(f.x, f.y);
   if (sc !== 1) ctx.scale(sc, sc);
 
   ctx.beginPath();
@@ -837,8 +842,8 @@ function drawFilter(ctx, f, time, isDragging, isSnapped, themeId, anim) {
   }
   ctx.restore();
 
-  // 色盲几何符（字号 >= 20px，彻底取消下面的 10px 中文色名）
-  drawText(ctx, colorGlyph(color), f.x + shakeX, f.y + 1, 22, themeColorCss(themeId, color, 0.98), 'center', 700);
+  // 色盲几何符（字号 >= 20px，固定中心零震颤）
+  drawText(ctx, colorGlyph(color), f.x, f.y + 1, 22, themeColorCss(themeId, color, 0.98), 'center', 700);
 }
 
 function drawCombiner(ctx, m, hit, inputs, time, isDragging, isSnapped, themeId, anim) {
@@ -913,8 +918,7 @@ function drawCrystal(ctx, c, hit, time, themeId, holdRatio, anim) {
   const lit = !!(hit && hit.ok);
   const wrong = !!(hit && hit.colors && hit.colors.length && !hit.ok);
   const r = elementRadius(c);
-  const pop = anim && anim.litPop > 0 ? 1 + Math.sin((1 - anim.litPop / 0.26) * Math.PI) * 0.24 : 1;
-  const pulse = (lit ? 1 + Math.sin(time * 4 + c.x) * 0.055 : 1) * pop;
+  const pulse = themeId === 'a' ? 1 : lit ? 1 + Math.sin(time * 4 + c.x) * 0.055 : 1;
 
   if (themeId === 'c') {
     ctx.save();
@@ -1714,9 +1718,8 @@ function drawTutorialAndFeedback(ctx, s, time, themeId) {
   }
 
   const view = tutorialView(s.tutorial);
-  if (view.done) {
+  if (view.done || (s.result && s.result.allLit && s.embedded)) {
     if (hasFeedback) drawToast(ctx, s.feedbackToast, true, themeId);
-    else if (s.tutorialDoneAt && s.t - s.tutorialDoneAt < 2.0) drawToast(ctx, '引导完成 ✓', false, themeId);
     return;
   }
 
@@ -1730,9 +1733,11 @@ function drawTutorialAndFeedback(ctx, s, time, themeId) {
       ctx.arc(zone.x, zone.y, r, 0, Math.PI * 2);
       ctx.fillStyle = themeId === 'b' ? 'rgba(143, 245, 223, 0.08)' : 'rgba(124, 240, 196, 0.08)';
       ctx.fill();
+      ctx.setLineDash([7, 6]);
       ctx.lineWidth = 2;
       ctx.strokeStyle = themeId === 'b' ? 'rgba(143, 245, 223, 0.80)' : 'rgba(124, 240, 196, 0.78)';
       ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
     }
 
@@ -1806,7 +1811,10 @@ function drawTutorialAndFeedback(ctx, s, time, themeId) {
   }
 
   if (hasFeedback) drawToast(ctx, s.feedbackToast, true, themeId);
-  else drawToast(ctx, `${view.index + 1}/${view.total} · ${view.toast}`, false, themeId);
+  else if (view.toast) {
+    const label = view.total > 1 ? `${view.index + 1}/${view.total} · ${view.toast}` : view.toast;
+    drawToast(ctx, label, false, themeId);
+  }
 }
 
 /* ---------------- 三套差异化 V2 选关中心 ---------------- */
@@ -2479,37 +2487,54 @@ function drawFail(ctx, s, themeId) {
  * 只绘制画板框、滑轨、障碍/门、光束、元件、提示落点环、FX、引导手势与短 Toast；
  * HUD、3 秒保持进度条、底部 5 键交互栏、选关与结算均由 src/render.js 统一绘制。
  */
-export function drawBeamPlayfield(ctx, s, time) {
+export function drawBeamPlayfield(ctx, s, time, opts = {}) {
   if (!s) return;
+  const clean = !!(opts && opts.clean);
+  const frozenWin = clean || s.phase === 'win';
   const themeId = 'a';
   const scene = s.active || s.scene;
   const result = s.result || { rays: [], crystals: [], gates: [], combiners: [] };
-  const dragId = s.drag ? s.drag.id : null;
-  const preview = !!s.drag;
+  const dragId = clean ? null : (s.drag ? s.drag.id : null);
+  const preview = !clean && !!s.drag;
   const view = s.tutorial ? tutorialView(s.tutorial) : null;
-  const tutStep = view && !view.done ? view.step : null;
-  const holdRatio = s.hold > 0 ? Math.max(0, Math.min(1, s.hold / s.holdTarget)) : 0;
+  const tutStep = !clean && view && !view.done && !(s.result && s.result.allLit) ? view.step : null;
+  const holdRatio = clean ? 0 : (s.hold > 0 ? Math.max(0, Math.min(1, s.hold / s.holdTarget)) : 0);
 
-  drawPlayboardFrame(ctx, s, themeId);
+  if (!clean) {
+    ctx.save();
+    ctx.translate(BEAM_FRAME.cx, BEAM_FRAME.dy0);
+    ctx.scale(BEAM_FRAME.scale, BEAM_FRAME.scale);
+    ctx.translate(-BEAM_FRAME.cx, -BEAM_FRAME.sy0);
+  }
+  try {
+    if (!clean) drawPlayboardFrame(ctx, s, themeId);
 
-  // 提示模式：高亮推荐落点 snapPoints；纯摇杆关（无 snapPoints）高亮目标角度刻度点
-  if (s.hintRings && s.phase === 'play') {
-    const pts = (scene.snapPoints || []).slice();
-    if (!pts.length) {
-      for (const l of scene.lights || []) {
-        if (!l.joystick || !Array.isArray(l.snapAngles)) continue;
-        for (const deg of l.snapAngles) {
-          const hAng = (wrapAngle(-deg) * Math.PI) / 180;
-          pts.push({
-            x: l.x + Math.cos(hAng) * JOYSTICK.handleD,
-            y: l.y + Math.sin(hAng) * JOYSTICK.handleD,
-          });
-        }
-      }
+  // 动态挡板轨道虚线预览（始终在挡板本体下方）
+  for (const m of scene.movers || []) {
+    if (!m.path || m.path.length < 2) continue;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(150, 210, 232, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 8]);
+    ctx.beginPath();
+    m.path.forEach((p, idx) => (idx ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(150, 210, 232, 0.35)';
+    for (const p of m.path) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
+    ctx.restore();
+  }
+
+  // 提示模式：按阶段高亮推荐落点 move 圆 + angle 摇杆目标角
+  if (!clean && s.hintRings && s.phase === 'play') {
+    const targets = s.activeHintTargets ? s.activeHintTargets() : { moves: [], angles: [] };
     const pulse = 0.5 + 0.5 * Math.sin(time * 3.5);
     ctx.save();
-    for (const pt of pts) {
+    for (const pt of targets.moves) {
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 32 + pulse * 5, 0, Math.PI * 2);
       ctx.fillStyle = `rgba(142, 232, 248, ${0.06 + 0.05 * pulse})`;
@@ -2520,6 +2545,20 @@ export function drawBeamPlayfield(ctx, s, time) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
+    for (const ang of targets.angles) {
+      const L = (scene.lights || []).find((x) => x.id === ang.id);
+      if (!L || !L.joystick) continue;
+      const hp = handlePoint({ ...L, angle: ang.deg });
+      ctx.beginPath();
+      ctx.arc(hp.x, hp.y, 20 + pulse * 4, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(239, 204, 134, ${0.10 + 0.08 * pulse})`;
+      ctx.fill();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = `rgba(239, 204, 134, ${0.65 + 0.25 * pulse})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.restore();
   }
 
@@ -2607,8 +2646,13 @@ export function drawBeamPlayfield(ctx, s, time) {
     drawLight(ctx, l, tutStep, time, themeId, draggingHandle);
   }
 
-  drawFx(ctx, s);
-  drawTutorialAndFeedback(ctx, s, time, themeId);
+    if (!frozenWin) {
+      drawFx(ctx, s);
+      drawTutorialAndFeedback(ctx, s, time, themeId);
+    }
+  } finally {
+    if (!clean) ctx.restore();
+  }
 }
 
 export function drawBeam(ctx, game, time) {
@@ -2635,7 +2679,7 @@ export function drawBeam(ctx, game, time) {
   const dragId = s.drag ? s.drag.id : null;
   const preview = !!s.drag;
   const view = s.tutorial ? tutorialView(s.tutorial) : null;
-  const tutStep = view && !view.done ? view.step : null;
+  const tutStep = view && !view.done && !(s.result && s.result.allLit) ? view.step : null;
   const holdRatio = s.hold > 0 ? Math.max(0, Math.min(1, s.hold / s.holdTarget)) : 0;
 
   drawPlayboardFrame(ctx, s, themeId);

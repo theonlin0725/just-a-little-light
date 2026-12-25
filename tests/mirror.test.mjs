@@ -9,13 +9,19 @@ let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ✓ ${m}`); } else { fail++; console.log(`  ✗ ${m}`); } };
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 
-console.log('\n[1] 经典 1–19 关为镜像关；20–60 关为光学折反关');
+console.log('\n[1] 经典 1–14 关为镜像单左墙，15–19 关为双岸左右真墙，20–60 关为光学折反关');
 {
   ok(LIVE.length === 60, `关卡总数 ${LIVE.length}`);
   const classic = LIVE.filter((l) => l.mode === 'classic');
   const beam = LIVE.filter((l) => l.mode === 'beam');
   ok(classic.length === 19 && beam.length === 41, `19 经典 + 41 光学`);
-  for (const l of classic) ok(!!l.mirrored, `第 ${l.id} 关为镜像关`);
+  for (const l of classic) {
+    if (l.id <= MIRROR_THROUGH) {
+      ok(!!l.mirrored && !!l.wallL && !l.wallR, `第 ${l.id} 关为镜像单左墙`);
+    } else {
+      ok(!l.mirrored && !!l.wallL && !!l.wallR, `第 ${l.id} 关为双岸左右真墙`);
+    }
+  }
   for (const l of beam) ok(!l.mirrored && l.mode === 'beam', `第 ${l.id} 关为光学折反关`);
   ok(WALL_SQUASH > 0 && WALL_SQUASH < 1, `沿墙压缩系数 ${WALL_SQUASH}（已固化在生成数据）`);
 }
