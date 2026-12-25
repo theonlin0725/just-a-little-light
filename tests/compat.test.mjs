@@ -1,15 +1,19 @@
 // 微信小游戏运行时不支持的 API 静态扫描。
 // 只扫"两个平台共用"的模块，web 专属代码（main.js / share.js 的 DOM 部分）不算。
 import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 let pass = 0;
 let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ✓ ${m}`); } else { fail++; console.log(`  ✗ ${m}`); } };
 
 const SHARED = [
-  'render.js', 'game.js', 'geometry.js', 'levels.js', 'config.js',
+  'render.js', 'game.js', 'geometry.js', 'levels.js', 'levels-live.js', 'config.js',
   'content.js', 'ads.js', 'audio.js', 'skins.js', 'tutorial.js',
   'viewport.js', 'input-wx.js', 'loop.js', 'platform.js', 'qa-wx.js', 'main-wx.js',
+  'share.js', 'reward-policy.js', 'test-access.js', 'beam-view.js',
+  'optics.js', 'optics-scenes.js', 'gates.js', 'joystick.js', 'tutorial-flow.js',
+  'beam-game.js', 'beam-levels.js', 'campaign-beam-levels.js', 'beam-render.js', 'beam-themes.js', 'beam-fx.js', 'beam-surface.js',
 ];
 
 // 这些在微信小游戏里不存在或不可靠
@@ -27,7 +31,7 @@ const BANNED_PURE = [
   { re: /\blocalStorage\b/, why: '应走 plat.getStorage/setStorage' },
 ];
 
-const dir = new URL('../src/', import.meta.url).pathname;
+const dir = fileURLToPath(new URL('../src/', import.meta.url));
 const files = readdirSync(dir).filter((f) => SHARED.includes(f));
 ok(files.length >= 14, `扫描 ${files.length} 个共享模块`);
 
@@ -50,12 +54,14 @@ for (const { re, why, scope } of checks) {
   ok(hits.length === 0, `${why}${hits.length ? ' → ' + hits.join(', ') : ''}`);
 }
 
-// 叠加模式必须经过 addMode()，不能直接写死 'lighter'
-{
-  const src = readFileSync(dir + 'render.js', 'utf8');
+// 叠加模式必须经过 addMode()，不能直接写死 'lighter'；也不能直接调原生 ctx.roundRect
+for (const fname of ['render.js', 'beam-render.js', 'beam-surface.js']) {
+  const src = readFileSync(dir + fname, 'utf8');
   const direct = src.split('\n').filter((l) => /globalCompositeOperation\s*=\s*'lighter'/.test(l));
-  ok(direct.length === 0, `render.js 没有直接使用 'lighter'（${direct.length} 处）`);
-  ok(/addMode\s*\(\)/.test(src), '叠加模式统一走 addMode()');
+  ok(direct.length === 0, `${fname} 没有直接使用 'lighter'（${direct.length} 处）`);
+  ok(/addMode\s*\(/.test(src), `${fname} 叠加模式统一走 addMode()`);
+  const nativeRoundRect = src.split('\n').filter((l) => !l.trim().startsWith('//') && /\.roundRect\s*\(/.test(l));
+  ok(nativeRoundRect.length === 0, `${fname} 没有调用原生 ctx.roundRect()（${nativeRoundRect.length} 处）`);
 }
 
 console.log(`\n${fail ? '❌' : '✅'} 通过 ${pass} 项，失败 ${fail} 项`);

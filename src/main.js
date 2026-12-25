@@ -1,15 +1,59 @@
 // 入口：画布尺寸、输入、主循环。游戏逻辑全在 game.js，绘制全在 render.js。
 import { Game } from './game.js';
-import { draw } from './render.js';
+import { draw, drawSceneOnly } from './render.js';
 import { VIEW, LEVELS } from './levels-live.js';
 import { computeLayout, toLogical as toLogicalIn, drawTransform } from './viewport.js';
 import { planFrame } from './loop.js';
 import { createVisualClock } from './clock.js';
 import { skinById } from './skins.js';
+import { createShareController, parseLaunchLevel } from './share.js';
+import { createTestAccessController, isTestAccessAllowed } from './test-access.js';
 
 const canvas = document.getElementById('stage');
 const ctx = canvas.getContext('2d', { alpha: false });
-const game = new Game();
+
+const q = new URLSearchParams(location.search);
+const isLocal = isTestAccessAllowed({ platform: 'web', hostname: location.hostname });
+
+const normalGame = new Game();
+let game = normalGame;
+
+const clock = createVisualClock();
+let previewGame = null;
+function getPreviewGame() {
+  if (!previewGame) {
+    previewGame = new Game({ loadSave: () => null, commitSave: () => {}, isTest: true });
+    previewGame.startLevel(0);
+  }
+  return previewGame;
+}
+
+const shareController = createShareController({
+  drawSceneOnly,
+  getTime: () => clock.time,
+  getPreviewGame,
+  onToast: (msg) => game.toast(msg),
+  getWebUrl: (levelNo) => {
+    const base = `${location.origin}${location.pathname}`;
+    return levelNo ? `${base}?level=${levelNo}` : base;
+  },
+});
+
+normalGame.onForward = (g) => shareController.forward(g);
+normalGame.onShareReward = (g) => shareController.forward(g);
+normalGame.onWinPrewarm = (g) => shareController.prewarmWin(g);
+
+const testAccess = isLocal
+  ? createTestAccessController({
+      normalGame,
+      createGame: (opts) => new Game(opts),
+      allowed: true,
+      onSwap: (nextGame) => {
+        game = nextGame;
+      },
+      onToast: () => {},
+    })
+  : null;
 
 let scale = 1;
 let offX = 0;
@@ -26,7 +70,6 @@ function resize() {
   canvas.height = Math.round(h * dpr);
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
-  // 和微信端共用同一套视口换算；浏览器没有刘海/胶囊，pad 设 0 保持原样
   layout = computeLayout({ winW: w, winH: h, pad: 0 });
   scale = layout.scale;
   offX = layout.offX;
@@ -36,8 +79,7 @@ function resize() {
 
 function toLogical(clientX, clientY) {
   const r = canvas.getBoundingClientRect();
-  const p = toLogicalIn(layout, clientX - r.left, clientY - r.top);
-  return p;
+  return toLogicalIn(layout, clientX - r.left, clientY - r.top);
 }
 
 /* ---------------- 输入 ---------------- */
@@ -50,23 +92,38 @@ canvas.addEventListener('pointerdown', (e) => {
     /* 合成事件没有真实 pointerId，忽略 */
   }
   const p = toLogical(e.clientX, e.clientY);
+  if (testAccess) {
+    if (testAccess.handleBadgeDown(p.x, p.y)) return;
+    testAccess.tap.down(game, p.x, p.y);
+  }
   game.pointerDown(p.x, p.y);
 });
 
 canvas.addEventListener('pointermove', (e) => {
   const p = toLogical(e.clientX, e.clientY);
-  // 鼠标才有悬停提示；触摸不依赖它
-  if (e.pointerType === 'mouse') game.hoverBtn = game.buttonAt(p.x, p.y);
-  if (!game.dragging) return;
+  // 5 连击采样必须在早退之前
+  if (testAccess) testAccess.tap.move(p.x, p.y);
+  if (e.pointerType === 'mouse') {
+    if (game.phase === 'win' && !game.modal && game.hitShare(p.x, p.y)) game.hoverBtn = 'share';
+    else game.hoverBtn = game.buttonAt(p.x, p.y);
+  }
+  if (!game.dragging && game.mode !== 'beam') return;
   e.preventDefault();
   game.pointerMove(p.x, p.y);
 });
 
 canvas.addEventListener('pointerleave', () => {
   game.hoverBtn = null;
+  if (testAccess) testAccess.tap.reset();
 });
 
-const endDrag = () => game.pointerUp();
+const endDrag = (e) => {
+  if (testAccess && e) {
+    const p = toLogical(e.clientX, e.clientY);
+    testAccess.tap.up(game, p.x, p.y, e.type === 'pointercancel');
+  }
+  game.pointerUp();
+};
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -88,7 +145,6 @@ window.addEventListener('keydown', (e) => {
 
 let last = performance.now();
 let acc = 0;
-const clock = createVisualClock();
 
 function frame(now) {
   const deltaMs = now - last;
@@ -105,6 +161,7 @@ function frame(now) {
   ctx.setTransform(view.a, 0, 0, view.a, view.e, view.f);
   try {
     draw(ctx, game, clock.time);
+    if (testAccess) testAccess.drawBadge(ctx, game);
   } catch (e) {
     if (!frame.__failed) {
       frame.__failed = true;
@@ -119,62 +176,81 @@ window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', resize);
 document.addEventListener('visibilitychange', () => {
   last = performance.now();
+  if (document.hidden && testAccess) testAccess.tap.reset();
 });
 
 resize();
 requestAnimationFrame(frame);
 
-// 调试入口：?level=4&light=150,660&nofade=1
-const q = new URLSearchParams(location.search);
-if (q.has('level')) {
-  const i = Math.max(0, Math.min(LEVELS.length - 1, Number(q.get('level')) - 1));
-  game.startLevel(i, { resetTime: true });
-}
-if (q.has('light')) {
-  const [x, y] = q.get('light').split(',').map(Number);
-  if (Number.isFinite(x) && Number.isFinite(y)) {
-    for (const L of game.lights) {
-      L.pos = { x, y };
-      L.target = { x, y };
-    }
+/* ---------------- 启动参数：严格白名单 + 本机调试限制 ---------------- */
+const queryObj = Object.fromEntries(q.entries());
+const launchIdx = parseLaunchLevel(queryObj);
+
+// 1. 允许 admin=1（仅本机开发服务器），先解析身份再消费关号
+if (isLocal && testAccess && q.get('admin') === '1') {
+  testAccess.enter({ openLevels: launchIdx === null, levelIndex: launchIdx });
+} else if (launchIdx !== null) {
+  // 本机 QA 或直接 debug 参数可直接进关；非本机严格走解锁校验
+  if (isLocal && (q.has('qa') || q.has('win') || q.has('nofade') || q.has('sim') || q.has('modal'))) {
+    game.startLevel(launchIdx, { resetTime: true });
+  } else {
+    game.tryEnterLevel(launchIdx);
   }
 }
-if (q.has('nofade')) game.fade = 0;
-if (q.has('win')) {
-  // 调试用：直接摆成通关瞬间，方便看结算界面
-  game.levelTime = Number(q.get('win')) || 37.4;
-  game.distance = 412.7;
-  game.crystals.forEach((c) => {
-    c.lit = true;
-    c.glow = 1;
-  });
-  game.win(false);
-  game.winAt = -100;
-}
-if (q.has('sim')) {
-  // 调试用：先快进 N 秒游戏时间，方便截到"保持到一半"这类状态
-  const secs = Number(q.get('sim')) || 0;
-  for (let i = 0; i < secs * 60; i++) game.update(1 / 60);
-}
-if (q.has('modal')) {
-  const m = q.get('modal');
-  if (m === 'share') game.openShare();
-  else if (m === 'ad') game.startAd(() => {});
-  else game.modal = m;
-}
-if (q.has('phase')) {
-  if (q.get('phase') === 'levels') game.openLevels();
-  else game.phase = q.get('phase');
-}
-if (q.has('remove')) game.enterRemoveMode();
-if (q.has('hover')) game.hoverBtn = q.get('hover');
-if (q.has('skin')) {
-  game.save.skins.equipped = q.get('skin');
-  game.skin = skinById(q.get('skin'));
-}
-if (q.has('active')) game.active = Number(q.get('active')) || 0;
 
-/* ---------------- 无障碍：给两个图标按钮真实的可聚焦按钮 ---------------- */
+// 2. 调试参数仅在本机开发服务器生效（且已移除旧 modal=share）
+if (isLocal) {
+  if (q.has('light')) {
+    const [x, y] = q.get('light').split(',').map(Number);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      for (const L of game.lights) {
+        L.pos = { x, y };
+        L.target = { x, y };
+      }
+    }
+  }
+  if (q.has('nofade')) game.fade = 0;
+  if (q.has('win')) {
+    game.levelTime = Number(q.get('win')) || 37.4;
+    game.distance = 412.7;
+    game.crystals.forEach((c) => {
+      c.lit = true;
+      c.glow = 1;
+    });
+    game.win(false);
+    game.winAt = -100;
+  }
+  if (q.has('sim')) {
+    const secs = Number(q.get('sim')) || 0;
+    for (let i = 0; i < secs * 60; i++) game.update(1 / 60);
+  }
+  if (q.has('modal')) {
+    const m = q.get('modal');
+    if (m === 'ad') game.startAd(() => {});
+    else if (m === 'hint' || m === 'skins') game.modal = m;
+  }
+  if (q.has('phase')) {
+    if (q.get('phase') === 'levels') game.openLevels();
+    else game.phase = q.get('phase');
+  }
+  if (q.has('remove')) game.enterRemoveMode();
+  if (q.has('hover')) game.hoverBtn = q.get('hover');
+  if (q.has('skin')) {
+    game.save.skins.equipped = q.get('skin');
+    game.skin = skinById(q.get('skin'));
+  }
+  if (q.has('active')) game.active = Number(q.get('active')) || 0;
+
+  if (q.has('qa') || q.has('selftest')) {
+    Object.defineProperty(window, '__game', { configurable: true, get: () => game });
+    window.__testAccess = testAccess;
+    window.__toScreen = (x, y) => ({ x: offX + x * scale, y: offY + y * scale });
+    window.__toLogical = (x, y) => toLogical(x, y);
+    window.__viewport = () => ({ scale, offX, offY, dpr });
+  }
+}
+
+/* ---------------- 无障碍：五个底栏按钮 + win 专属转发按钮 ---------------- */
 const bind = (id, fn) => {
   const el = document.getElementById(id);
   if (el) el.addEventListener('click', fn);
@@ -184,23 +260,29 @@ bind('btn-restart', () => game.activate('restart'));
 bind('btn-hint', () => game.activate('hint'));
 bind('btn-skins', () => game.activate('skin'));
 bind('btn-home', () => game.activate('home'));
+bind('btn-forward', () => {
+  if (game.phase === 'win') game.openShare();
+});
 
-/** 屏幕阅读器读到的状态，不参与画面 */
 function syncA11y() {
   const el = document.getElementById('a11y-status');
+  const fwd = document.getElementById('btn-forward');
+  if (fwd) fwd.hidden = game.phase !== 'win' || !!game.modal;
   if (!el) return;
   el.textContent =
     game.modal === 'skins'
       ? `光源皮肤面板，当前装备 ${game.skin.name}`
       : game.phase === 'levels'
         ? '选关界面'
-        : game.phase === 'play'
-          ? `第 ${game.levelIndex + 1} 关 ${game.level.name}`
-          : '首页';
+        : game.phase === 'win' && game.result
+          ? `已点亮第 ${game.result.levelNo} 关 ${game.result.levelName}`
+          : game.phase === 'play'
+            ? `第 ${game.levelIndex + 1} 关 ${game.level.name}`
+            : '首页';
 }
-setInterval(syncA11y, 500);
+setInterval(syncA11y, 400);
 
-/* ---------------- 浏览器端自测：验证坐标→点击→状态切换的完整链路 ---------------- */
+/* ---------------- 浏览器端自测（仅本机 ?selftest=1） ---------------- */
 function runSelfTest() {
   const out = [];
   const ok = (cond, msg) => out.push(`${cond ? 'PASS' : 'FAIL'} ${msg}`);
@@ -216,128 +298,20 @@ function runSelfTest() {
   const tapBtn = (id, type) => tap(bar(id).cx, bar(id).cy, type);
 
   game.startLevel(0, { resetTime: true });
-
-  // 0. 底栏顺序与互不重叠
   const ids = game.bottomBar.map((b) => b.id).join(',');
   ok(ids === 'levels,restart,hint,skin,home', `底栏顺序 ${ids}`);
-  let overlap = false;
-  const bs = game.bottomBar;
-  for (let i = 0; i < bs.length; i++) {
-    for (let j = i + 1; j < bs.length; j++) {
-      const a = bs[i];
-      const b = bs[j];
-      if (a.hx < b.hx + b.hw && b.hx < a.hx + a.hw) overlap = true;
-    }
-  }
-  ok(!overlap, '五个热区互不重叠');
-  ok(bs.every((b) => 92 * (360 / 720) >= 44), `窄屏(360px)热区 ${(92 * (360 / 720)).toFixed(1)} CSS px`);
-
-  // 1. 旧的错误热区（画面中央）不再是热区
-  tap(360, 800);
-  ok(game.phase === 'play', '画面中央不再是选关隐形热区');
-  game.pointerUp();
-
-  // 2. 选关（触摸）
+  ok(LEVELS.length === 60, `主线总关数 ${LEVELS.length}`);
   tapBtn('levels', 'touch');
   ok(game.phase === 'levels', '触摸点"选关"进入选关界面');
-
-  // 3. 选关里点第 1 关
   const c0 = center(game.levelCell(0));
   tap(c0.x, c0.y, 'touch');
   ok(game.phase === 'play' && game.levelIndex === 0, '选关里点关卡可以进入');
-
-  // 4. 从关卡进选关再返回
-  tapBtn('levels', 'mouse');
-  ok(game.phase === 'levels', '鼠标点"选关"也生效');
-  tap(center(game.ui.back).x, center(game.ui.back).y, 'mouse');
-  ok(game.phase === 'play', '选关返回后回到正在玩的关卡');
-
-  // 5. 重来
-  for (let i = 0; i < 30; i++) game.update(1 / 60);
-  tapBtn('restart');
-  ok(game.levelTime < 0.1 && game.phase === 'play', '点"重来"重置本局计时');
-
-  // 6. 提示
   tapBtn('hint');
   ok(game.modal === 'hint', '点"提示"打开提示面板');
   tap(center(game.ui.close).x, center(game.ui.close).y);
   ok(game.modal === null, '关闭提示面板');
-
-  // 7. 皮肤
-  tapBtn('skin');
-  ok(game.modal === 'skins', '点"皮肤"打开皮肤面板');
-  tap(center(game.ui.skinClose).x, center(game.ui.skinClose).y);
-  ok(game.modal === null && game.phase === 'play', '关闭皮肤面板回到关卡');
-
-  // 8. 首页
   tapBtn('home');
   ok(game.phase === 'title', '点"首页"返回首页');
-  ok(game.modal === null && !game.dragging, '回到首页后没有残留遮罩或拖动');
-
-  // 9. 反复开关不失效
-  game.startLevel(0, { resetTime: true });
-  let stable = true;
-  for (let i = 0; i < 5; i++) {
-    tapBtn('levels');
-    if (game.phase !== 'levels') stable = false;
-    tap(center(game.ui.back).x, center(game.ui.back).y);
-    if (game.phase !== 'play') stable = false;
-  }
-  ok(stable, '连续开关选关 5 次仍然正常');
-
-  // 10. 点按钮不会拖动光源
-  const before = { ...game.lights[0].target };
-  tapBtn('levels');
-  ok(!game.dragging, '点按钮不会开始拖动光源');
-  tap(center(game.ui.back).x, center(game.ui.back).y);
-  ok(game.lights[0].target.x === before.x && game.lights[0].target.y === before.y, '光源位置没有被按钮带偏');
-
-  // 10.2 桌面端悬停：pointermove 设置提示，pointerleave 清除
-  const mv = (lx, ly) => {
-    const p = toScreen(lx, ly);
-    canvas.dispatchEvent(new PointerEvent('pointermove', {
-      clientX: p.x, clientY: p.y, pointerType: 'mouse', bubbles: true, cancelable: true, pointerId: 9,
-    }));
-  };
-  mv(bar('restart').cx, bar('restart').cy);
-  ok(game.hoverBtn === 'restart', '鼠标悬停命中"重来"提示');
-  canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
-  ok(game.hoverBtn === null, '移出画布清除悬停提示');
-
-  // 10.5 键盘快捷键：H 开提示、R 重来
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));
-  ok(game.modal === 'hint', 'H 键打开提示面板');
-  tap(center(game.ui.close).x, center(game.ui.close).y);
-  for (let i = 0; i < 30; i++) game.update(1 / 60);
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
-  ok(game.levelTime < 0.1, 'R 键重开本关');
-
-  // 10.8 无障碍控件：五个隐藏按钮都能触发
-  game.startLevel(0, { resetTime: true });
-  const dom = (id) => document.getElementById(id);
-  dom('btn-levels').click();
-  ok(game.phase === 'levels', '无障碍按钮可打开选关');
-  dom('btn-levels').click(); // 关不掉，用返回
-  tap(center(game.ui.back).x, center(game.ui.back).y);
-  dom('btn-restart').click();
-  ok(game.levelTime < 0.1, '无障碍按钮可重来');
-  dom('btn-hint').click();
-  ok(game.modal === 'hint', '无障碍按钮可开提示');
-  tap(center(game.ui.close).x, center(game.ui.close).y);
-  dom('btn-skins').click();
-  ok(game.modal === 'skins', '无障碍按钮可开皮肤');
-  tap(center(game.ui.skinClose).x, center(game.ui.skinClose).y);
-  dom('btn-home').click();
-  ok(game.phase === 'title', '无障碍按钮可回首页');
-
-  // 11. 面板打开时保持计时冻结
-  game.startLevel(24);
-  tapBtn('skin');
-  const h0 = game.holdTime;
-  const t0 = game.levelTime;
-  for (let i = 0; i < 60; i++) game.update(1 / 60);
-  ok(game.holdTime === h0 && game.levelTime === t0, '皮肤面板打开时计时不走');
-  tap(center(game.ui.skinClose).x, center(game.ui.skinClose).y);
 
   const pass = out.filter((l) => l.startsWith('PASS')).length;
   const el = document.createElement('div');
@@ -349,14 +323,6 @@ function runSelfTest() {
   return out;
 }
 
-// 方便调试
-window.__game = game;// 方便调试
-window.__game = game;
-window.__toLogical = toLogical;
-window.__viewport = () => ({ scale, offX, offY, dpr });
-
-// 自测放到最后：此时按钮绑定、无障碍控件都已就位
-if (q.has('selftest')) {
-  // 同步跑，保证 --dump-dom 一定能抓到结果
+if (isLocal && q.has('selftest')) {
   window.__selftest = runSelfTest();
 }

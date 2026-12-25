@@ -50,20 +50,20 @@ export function createTouchTracker(handlers) {
       const t = findById(e && e.changedTouches, activeId);
       if (!t) return false; // 是别的手指松开了，忽略
       activeId = null;
-      handlers.onEnd();
+      handlers.onEnd({ x: t.clientX, y: t.clientY, cancelled: false });
       return true;
     },
     touchCancel() {
       if (activeId === null) return false;
       activeId = null;
-      handlers.onEnd();
+      handlers.onEnd({ x: null, y: null, cancelled: true });
       return true;
     },
     /** 切后台 / 系统中断：清状态并结束拖动，不触发点击 */
     reset() {
       if (activeId === null) return false;
       activeId = null;
-      handlers.onEnd();
+      handlers.onEnd({ x: null, y: null, cancelled: true });
       return true;
     },
   };

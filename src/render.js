@@ -7,6 +7,10 @@ import { quality } from './quality.js';
 import { nudgeVisible } from './nudge.js';
 import { computeSceneLayout, sceneMatrix, sceneToScreen } from './layout.js';
 import { ads } from './ads.js';
+import { drawBeamPlayfield } from './beam-render.js';
+import { drawVectorHand } from './beam-surface.js';
+import { tutorialView } from './tutorial-flow.js';
+import { rewardPolicy } from './reward-policy.js';
 
 /**
  * 叠加模式：Web 用 'lighter' 保持既有观感；
@@ -21,6 +25,42 @@ const FONT_TITLE = '"Songti SC", "STSong", "Noto Serif SC", "SimSun", serif';
 
 const WARM = '255, 205, 140';
 const COOL = '150, 240, 255';
+
+// 双光源「色彩 + 形状」双重编码：
+//   光源 0 = 暖琥珀金 + 圆形 (#FFE19C)
+//   光源 1 = 星海冰青 + 45°菱形 (#7CE4FF)
+const DUAL_PALETTES = [
+  {
+    core: '255, 250, 232',
+    mid: '255, 225, 156',
+    glow: '255, 200, 110',
+    beam: '255, 222, 148',
+    trail: '255, 215, 138',
+    hex: '#FFE19C',
+    shape: 'circle',
+  },
+  {
+    core: '232, 252, 255',
+    mid: '124, 228, 255',
+    glow: '96, 214, 255',
+    beam: '124, 228, 255',
+    trail: '124, 228, 255',
+    hex: '#7CE4FF',
+    shape: 'diamond',
+  },
+];
+
+const isDualLevel = (g) => !!(g && g.lights && g.lights.length >= 2);
+const dualPalette = (i) => DUAL_PALETTES[i % DUAL_PALETTES.length];
+
+function diamondIso(ctx, x, y, r) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.lineTo(x + r, y);
+  ctx.lineTo(x, y + r);
+  ctx.lineTo(x - r, y);
+  ctx.closePath();
+}
 
 /* ---------------- 小工具 ---------------- */
 
@@ -134,16 +174,18 @@ function drawNoise(ctx) {
 }
 
 function drawAirlight(ctx, g) {
+  const dual = isDualLevel(g);
   ctx.save();
   ctx.globalCompositeOperation = addMode();
-  for (const L of g.lights) {
+  g.lights.forEach((L, li) => {
+    const rgb = dual ? dualPalette(li).glow : WARM;
     const grad = ctx.createRadialGradient(L.pos.x, L.pos.y, 0, L.pos.x, L.pos.y, 520);
-    grad.addColorStop(0, `rgba(${WARM},0.16)`);
-    grad.addColorStop(0.35, `rgba(${WARM},0.055)`);
-    grad.addColorStop(1, `rgba(${WARM},0)`);
+    grad.addColorStop(0, `rgba(${rgb},0.16)`);
+    grad.addColorStop(0.35, `rgba(${rgb},0.055)`);
+    grad.addColorStop(1, `rgba(${rgb},0)`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-  }
+  });
   ctx.restore();
 }
 
@@ -192,18 +234,28 @@ function drawWallPanel(ctx, g, wall, bands, side) {
   ctx.fillStyle = 'rgba(255,244,222,0.16)';
   ctx.fillRect(x, top, w, bottom - top);
 
-  // 每盏灯各打一个光斑，墙才像被两束光一起照着
+  // 每盏灯各打一个光斑；双光源关按各自色调叠加，交汇处自然混出明亮暖白
+  const dual = isDualLevel(g);
   ctx.globalCompositeOperation = addMode();
-  for (const L of g.lights) {
+  g.lights.forEach((L, li) => {
     const warm = ctx.createRadialGradient(cx, L.pos.y, 0, cx, L.pos.y, 520);
-    warm.addColorStop(0, 'rgba(255,253,248,0.62)');
-    warm.addColorStop(0.1, 'rgba(255,243,222,0.40)');
-    warm.addColorStop(0.34, 'rgba(255,216,172,0.15)');
-    warm.addColorStop(0.7, 'rgba(255,192,142,0.05)');
-    warm.addColorStop(1, 'rgba(255,180,130,0.015)');
+    if (dual) {
+      const p = dualPalette(li);
+      warm.addColorStop(0, `rgba(${p.core},0.56)`);
+      warm.addColorStop(0.12, `rgba(${p.mid},0.36)`);
+      warm.addColorStop(0.36, `rgba(${p.glow},0.14)`);
+      warm.addColorStop(0.7, `rgba(${p.glow},0.04)`);
+      warm.addColorStop(1, `rgba(${p.glow},0.01)`);
+    } else {
+      warm.addColorStop(0, 'rgba(255,253,248,0.62)');
+      warm.addColorStop(0.1, 'rgba(255,243,222,0.40)');
+      warm.addColorStop(0.34, 'rgba(255,216,172,0.15)');
+      warm.addColorStop(0.7, 'rgba(255,192,142,0.05)');
+      warm.addColorStop(1, 'rgba(255,180,130,0.015)');
+    }
     ctx.fillStyle = warm;
     ctx.fillRect(x, top, w, bottom - top);
-  }
+  });
   ctx.globalCompositeOperation = 'source-over';
 
   ctx.globalAlpha = 0.5;
@@ -242,6 +294,7 @@ function drawWallPanel(ctx, g, wall, bands, side) {
 /* ---------------- 光柱 ---------------- */
 
 function drawBeams(ctx, g, time) {
+  const dual = isDualLevel(g);
   ctx.save();
   ctx.globalCompositeOperation = addMode();
   ctx.lineCap = 'round';
@@ -254,24 +307,34 @@ function drawBeams(ctx, g, time) {
       const shimmer = 0.86 + 0.14 * Math.sin(time * 2.2 + ci * 1.9 + li);
       const grad = ctx.createLinearGradient(L.pos.x, L.pos.y, end.x, end.y);
       const bw = g.skin.beamW;
+      const p = dual ? dualPalette(li) : null;
+      const beamRgb = p ? p.beam : g.skin.beam;
+      const coreRgb = p ? p.core : g.skin.core;
+      const glowRgb = p ? p.glow : COOL;
       if (end.blocked) {
-        grad.addColorStop(0, `rgba(255,190,120,${0.38 * shimmer})`);
-        grad.addColorStop(0.85, 'rgba(190,120,60,0.09)');
-        grad.addColorStop(1, 'rgba(150,90,50,0)');
+        if (p) {
+          grad.addColorStop(0, `rgba(${p.beam},${0.36 * shimmer})`);
+          grad.addColorStop(0.85, `rgba(${p.glow},0.08)`);
+          grad.addColorStop(1, `rgba(${p.glow},0)`);
+        } else {
+          grad.addColorStop(0, `rgba(255,190,120,${0.38 * shimmer})`);
+          grad.addColorStop(0.85, 'rgba(190,120,60,0.09)');
+          grad.addColorStop(1, 'rgba(150,90,50,0)');
+        }
       } else {
-        grad.addColorStop(0, `rgba(${g.skin.beam},${0.88 * shimmer})`);
-        grad.addColorStop(0.7, `rgba(${g.skin.beam},${0.5 * shimmer})`);
-        grad.addColorStop(1, `rgba(${g.skin.core},${0.45 * shimmer})`);
+        grad.addColorStop(0, `rgba(${beamRgb},${0.9 * shimmer})`);
+        grad.addColorStop(0.7, `rgba(${beamRgb},${0.52 * shimmer})`);
+        grad.addColorStop(1, `rgba(${coreRgb},${0.48 * shimmer})`);
       }
       ctx.strokeStyle = grad;
       ctx.beginPath();
       ctx.moveTo(L.pos.x, L.pos.y);
       ctx.lineTo(end.x, end.y);
 
-      ctx.globalAlpha = end.blocked ? 0.05 : 0.075;
+      ctx.globalAlpha = end.blocked ? 0.05 : 0.08;
       ctx.lineWidth = 16 * bw;
       ctx.stroke();
-      ctx.globalAlpha = end.blocked ? 0.09 : 0.18;
+      ctx.globalAlpha = end.blocked ? 0.09 : 0.19;
       ctx.lineWidth = 5.5 * bw;
       ctx.stroke();
       ctx.globalAlpha = 1;
@@ -281,11 +344,12 @@ function drawBeams(ctx, g, time) {
       const hit = end.blocked ? 12 : 26;
       const rg = ctx.createRadialGradient(end.x, end.y, 0, end.x, end.y, hit);
       if (end.blocked) {
-        rg.addColorStop(0, `rgba(255,190,130,${0.3 * shimmer})`);
-        rg.addColorStop(1, 'rgba(255,150,90,0)');
+        const hitRgb = p ? p.mid : '255,190,130';
+        rg.addColorStop(0, `rgba(${hitRgb},${0.3 * shimmer})`);
+        rg.addColorStop(1, `rgba(${hitRgb},0)`);
       } else {
-        rg.addColorStop(0, `rgba(190,250,255,${0.45 * shimmer})`);
-        rg.addColorStop(1, 'rgba(150,240,255,0)');
+        rg.addColorStop(0, `rgba(${coreRgb},${0.48 * shimmer})`);
+        rg.addColorStop(1, `rgba(${glowRgb},0)`);
       }
       ctx.fillStyle = rg;
       ctx.beginPath();
@@ -308,20 +372,45 @@ function diamond(ctx, x, y, r) {
 }
 
 function drawCrystals(ctx, g, time) {
+  const dual = isDualLevel(g);
   for (const c of g.crystals) {
     const glow = c.glow;
     const pulse = 0.85 + 0.15 * Math.sin(time * 3.2 + c.y * 0.01);
-    // 部分满足：至少被一盏灯照到（但还差另一盏）
+    const need = c.def.lights || [];
     const partial = !c.lit && c.seenBy.some(Boolean);
+
+    // 双光源关色彩语义：专属0=暖金、专属1=冰青、双灯同照=纯净白金
+    let litCore = '238,255,255';
+    let litHalo = COOL;
+    let dimStroke = 'rgba(96,110,140,0.55)';
+    let partialRgb = WARM;
+    if (dual) {
+      if (need.length >= 2) {
+        litCore = '255,252,240';
+        litHalo = '255,232,182';
+        dimStroke = 'rgba(218,224,238,0.55)';
+        partialRgb = c.seenBy[1] ? DUAL_PALETTES[1].mid : DUAL_PALETTES[0].mid;
+      } else if (need[0] === 0) {
+        litCore = DUAL_PALETTES[0].core;
+        litHalo = DUAL_PALETTES[0].mid;
+        dimStroke = 'rgba(255,225,156,0.46)';
+        partialRgb = DUAL_PALETTES[0].mid;
+      } else if (need[0] === 1) {
+        litCore = DUAL_PALETTES[1].core;
+        litHalo = DUAL_PALETTES[1].mid;
+        dimStroke = 'rgba(124,228,255,0.46)';
+        partialRgb = DUAL_PALETTES[1].mid;
+      }
+    }
 
     if (glow > 0.02) {
       ctx.save();
       ctx.globalCompositeOperation = addMode();
       const R = 26 + 48 * glow;
       const rg = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R);
-      rg.addColorStop(0, `rgba(200,252,255,${0.8 * glow})`);
-      rg.addColorStop(0.35, `rgba(${COOL},${0.32 * glow})`);
-      rg.addColorStop(1, `rgba(${COOL},0)`);
+      rg.addColorStop(0, `rgba(${litCore},${0.84 * glow})`);
+      rg.addColorStop(0.35, `rgba(${litHalo},${0.34 * glow})`);
+      rg.addColorStop(1, `rgba(${litHalo},0)`);
       ctx.fillStyle = rg;
       ctx.beginPath();
       ctx.arc(c.x, c.y, R, 0, Math.PI * 2);
@@ -333,8 +422,8 @@ function drawCrystals(ctx, g, time) {
       ctx.save();
       ctx.globalCompositeOperation = addMode();
       const rg = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, 26);
-      rg.addColorStop(0, `rgba(${WARM},0.30)`);
-      rg.addColorStop(1, `rgba(${WARM},0)`);
+      rg.addColorStop(0, `rgba(${partialRgb},0.34)`);
+      rg.addColorStop(1, `rgba(${partialRgb},0)`);
       ctx.fillStyle = rg;
       ctx.beginPath();
       ctx.arc(c.x, c.y, 26, 0, Math.PI * 2);
@@ -345,30 +434,30 @@ function drawCrystals(ctx, g, time) {
     ctx.save();
     diamond(ctx, c.x, c.y, 10 + glow * 3);
     if (glow > 0.05) {
-      ctx.shadowColor = `rgba(${COOL},${0.95 * glow})`;
+      ctx.shadowColor = `rgba(${litHalo},${0.95 * glow})`;
       ctx.shadowBlur = quality.tier.shadows ? 24 * glow : 0;
-      ctx.fillStyle = `rgba(238,255,255,${0.4 + 0.6 * glow * pulse})`;
+      ctx.fillStyle = `rgba(${litCore},${0.45 + 0.55 * glow * pulse})`;
     } else if (partial) {
-      ctx.fillStyle = 'rgba(120,96,60,0.9)';
+      ctx.fillStyle = `rgba(${partialRgb},0.42)`;
     } else {
       ctx.fillStyle = 'rgba(30,38,54,0.95)';
     }
     ctx.fill();
     ctx.shadowBlur = 0;
     ctx.strokeStyle = glow > 0.05
-      ? `rgba(226,252,255,${0.9 * glow})`
+      ? `rgba(${litCore},${0.92 * glow})`
       : partial
-        ? 'rgba(255,205,140,0.7)'
-        : 'rgba(96,110,140,0.55)';
-    ctx.lineWidth = 1.2;
+        ? `rgba(${partialRgb},0.8)`
+        : dimStroke;
+    ctx.lineWidth = dual ? 1.5 : 1.2;
     ctx.stroke();
     ctx.restore();
 
-    // 需要两盏灯的水晶，标两个点
-    if (c.def.lights.length > 1) {
-      for (let k = 0; k < c.def.lights.length; k++) {
+    // 单光源关保持原干净样式；双光源关的色形印记统一在界面层 drawLightBadges 无旋转绘制
+    if (!dual && need.length > 1) {
+      for (let k = 0; k < need.length; k++) {
         ctx.beginPath();
-        ctx.fillStyle = c.seenBy[c.def.lights[k]] ? `rgba(${COOL},0.9)` : 'rgba(120,132,158,0.5)';
+        ctx.fillStyle = c.seenBy[need[k]] ? `rgba(${COOL},0.9)` : 'rgba(120,132,158,0.5)';
         ctx.arc(c.x - 8 + k * 16, c.y + 26, 2.6, 0, Math.PI * 2);
         ctx.fill();
       }
@@ -378,7 +467,7 @@ function drawCrystals(ctx, g, time) {
       const k = 1 - c.flash;
       ctx.save();
       ctx.globalCompositeOperation = addMode();
-      ctx.strokeStyle = `rgba(${COOL},${0.5 * c.flash})`;
+      ctx.strokeStyle = `rgba(${litHalo},${0.5 * c.flash})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(c.x, c.y, 10 + k * 52, 0, Math.PI * 2);
@@ -497,13 +586,15 @@ function drawMovers(ctx, g, time) {
 
 function drawLights(ctx, g, time) {
   const sk = g.skin;
+  const dual = isDualLevel(g);
+  const activePal = dual ? dualPalette(g.active) : null;
   // 拖尾：只影响观感，不参与任何计算
   if (quality.tier.trails && g.trail.length) {
     ctx.save();
     ctx.globalCompositeOperation = addMode();
     for (const t of g.trail) {
       const a = Math.max(0, t.life) * 0.16;
-      ctx.fillStyle = `rgba(${sk.trail},${a})`;
+      ctx.fillStyle = `rgba(${activePal ? activePal.trail : sk.trail},${a})`;
       ctx.beginPath();
       ctx.arc(t.x, t.y, 8 * t.life + 2, 0, Math.PI * 2);
       ctx.fill();
@@ -514,13 +605,19 @@ function drawLights(ctx, g, time) {
   g.lights.forEach((L, i) => {
     const active = i === g.active && g.phase === 'play';
     const p = L.pos;
+    const pal = dual ? dualPalette(i) : null;
+    const glowRgb = pal ? pal.glow : sk.glow;
+    const coreRgb = pal ? pal.core : sk.core;
+    const midRgb = pal ? pal.mid : sk.mid;
+    const isDiamond = !!(pal && pal.shape === 'diamond');
+
     ctx.save();
     ctx.globalCompositeOperation = addMode();
-    const hr = active ? sk.haloR : sk.haloR * 0.76;
+    const hr = active ? sk.haloR : sk.haloR * 0.78;
     const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, hr);
-    halo.addColorStop(0, `rgba(${sk.glow},${active ? 0.32 : 0.11})`);
-    halo.addColorStop(0.25, `rgba(${sk.glow},${active ? 0.13 : 0.04})`);
-    halo.addColorStop(1, `rgba(${sk.glow},0)`);
+    halo.addColorStop(0, `rgba(${glowRgb},${active ? 0.34 : 0.14})`);
+    halo.addColorStop(0.25, `rgba(${glowRgb},${active ? 0.14 : 0.05})`);
+    halo.addColorStop(1, `rgba(${glowRgb},0)`);
     ctx.fillStyle = halo;
     ctx.beginPath();
     ctx.arc(p.x, p.y, hr, 0, Math.PI * 2);
@@ -528,17 +625,32 @@ function drawLights(ctx, g, time) {
 
     const cr = active ? 34 : 26;
     const core = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, cr);
-    core.addColorStop(0, `rgba(${sk.core},0.98)`);
-    core.addColorStop(0.18, `rgba(${sk.mid},0.92)`);
-    core.addColorStop(0.45, `rgba(${sk.glow},0.35)`);
-    core.addColorStop(1, `rgba(${sk.glow},0)`);
+    core.addColorStop(0, `rgba(${coreRgb},0.98)`);
+    core.addColorStop(0.2, `rgba(${midRgb},0.92)`);
+    core.addColorStop(0.48, `rgba(${glowRgb},0.35)`);
+    core.addColorStop(1, `rgba(${glowRgb},0)`);
     ctx.fillStyle = core;
     ctx.beginPath();
     ctx.arc(p.x, p.y, cr, 0, Math.PI * 2);
     ctx.fill();
 
-    // 星砂：核心外面撒几颗碎光
-    if (sk.sparkle && active) {
+    // 双光源光核形状强化：光源 0 柔金圆核，光源 1 冰青 45° 菱形核
+    if (dual) {
+      if (isDiamond) {
+        diamondIso(ctx, p.x, p.y, active ? 13 : 11);
+        ctx.fillStyle = `rgba(${coreRgb},0.96)`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${midRgb},0.9)`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, active ? 9.5 : 8, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${coreRgb},0.96)`;
+        ctx.fill();
+      }
+    } else if (sk.sparkle && active) {
+      // 星砂：核心外面撒几颗碎光
       for (let k = 0; k < 5; k++) {
         const a = time * 1.6 + k * 1.3;
         const r = 18 + 10 * Math.sin(time * 2 + k);
@@ -551,36 +663,59 @@ function drawLights(ctx, g, time) {
     ctx.restore();
 
     if (g.phase !== 'play') return;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 3.0);
     ctx.save();
     ctx.translate(p.x, p.y);
     if (active) {
-      ctx.rotate(time * 0.6);
-      ctx.strokeStyle = `rgba(${WARM},0.4)`;
-      ctx.lineWidth = 1.6;
-      for (let k = 0; k < 2; k++) {
-        ctx.beginPath();
-        ctx.arc(0, 0, 32, k * Math.PI, k * Math.PI + 1.15);
+      if (isDiamond) {
+        // 光源 1 选中态：精致冰青 45° 棱角菱框呼吸（零旋转，保持菱形身份一眼可辨）
+        const dr = 30 + pulse * 3;
+        diamondIso(ctx, 0, 0, dr);
+        ctx.strokeStyle = `rgba(${midRgb},${0.58 + 0.3 * pulse})`;
+        ctx.lineWidth = 2;
         ctx.stroke();
+        diamondIso(ctx, 0, 0, 22);
+        ctx.strokeStyle = `rgba(${coreRgb},0.34)`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        ctx.rotate(time * 0.6);
+        ctx.strokeStyle = dual ? `rgba(${midRgb},${0.58 + 0.28 * pulse})` : `rgba(${WARM},0.4)`;
+        ctx.lineWidth = dual ? 2 : 1.6;
+        for (let k = 0; k < 2; k++) {
+          ctx.beginPath();
+          ctx.arc(0, 0, 32, k * Math.PI, k * Math.PI + 1.15);
+          ctx.stroke();
+        }
+        ctx.rotate(-time * 0.6);
       }
       // 保持进度环
       if (g.holdTime > 0.02) {
         const k = Math.min(1, g.holdTime / HOLD_TIME);
-        ctx.rotate(-time * 0.6 - Math.PI / 2);
+        ctx.rotate(-Math.PI / 2);
         ctx.strokeStyle = 'rgba(4,6,10,0.55)';
         ctx.lineWidth = 5;
         ctx.beginPath();
         ctx.arc(0, 0, 46, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.strokeStyle = `rgba(${COOL},${0.55 + 0.4 * k})`;
+        ctx.strokeStyle = `rgba(${dual ? midRgb : COOL},${0.55 + 0.4 * k})`;
         ctx.lineWidth = 5;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.arc(0, 0, 46, 0, Math.PI * 2 * k);
         ctx.stroke();
       }
+    } else if (isDiamond) {
+      // 光源 1 非选中态：淡冰青虚线菱框
+      diamondIso(ctx, 0, 0, 26);
+      ctx.strokeStyle = `rgba(${midRgb},0.38)`;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
     } else {
-      ctx.strokeStyle = `rgba(${WARM},0.16)`;
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = dual ? `rgba(${midRgb},0.34)` : `rgba(${WARM},0.16)`;
+      ctx.lineWidth = dual ? 1.4 : 1;
       ctx.setLineDash([4, 6]);
       ctx.beginPath();
       ctx.arc(0, 0, 24, 0, Math.PI * 2);
@@ -852,57 +987,47 @@ function drawFullBleed(ctx, g, time) {
  * 非模态、不冻结关卡、不抢手势（显示时机由 game 判定）。
  */
 /**
- * 双光源身份标记：灯旁边一个 1/2 圆牌，目标水晶旁显示它需要哪几盏、已满足几盏。
- * 画在界面层（不旋转），所以文字始终是正的。
+ * 双光源「色彩 + 形状」印记（画在界面层不旋转，彻底去除数字 1 / 2）：
+ *   - 暖琥珀金 + 圆形 → 对应光源 0
+ *   - 星海冰青 + 菱形 → 对应光源 1
+ *   - 双灯同照水晶 → 并列金圆 + 青菱，照到哪枚亮哪枚
  */
-function drawLightBadges(ctx, g, time) {
-  if (!g.lights || g.lights.length < 2) return;
-  const pulse = 0.5 + 0.5 * Math.sin(time * 2.2);
+function drawLightBadges(ctx, g) {
+  if (!isDualLevel(g)) return;
   ctx.save();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  g.lights.forEach((L, i) => {
-    const p = sceneToScreen(L.pos, g.sceneLayout, g.sceneDir || 'cw');
-    const active = g.active === i;
-    const r = 13;
-    const cy = p.y - 30;
-    ctx.beginPath();
-    ctx.arc(p.x, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = active ? `rgba(255,214,160,${0.85})` : 'rgba(10,14,22,0.82)';
-    ctx.fill();
-    ctx.strokeStyle = active ? `rgba(255,236,206,${0.7 + 0.3 * pulse})` : 'rgba(200,214,236,0.45)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = active ? '#20160c' : 'rgba(226,234,246,0.9)';
-    ctx.font = `600 15px ${FONT_UI}`;
-    ctx.fillText(String(i + 1), p.x, cy + 1);
-  });
 
   for (const c of g.crystals) {
     const need = c.def.lights || [];
-    if (need.length < 2) continue;
+    if (!need.length) continue;
     const p = sceneToScreen(c, g.sceneLayout, g.sceneDir || 'cw');
-    const on = need.filter((li) => c.seenBy && c.seenBy[li]).length;
-    const bx = p.x - 12;
-    const by = p.y + 26;
+    const gap = 21;
+    const startX = p.x - ((need.length - 1) * gap) / 2;
+    const by = p.y + 27;
+
     need.forEach((li, k) => {
+      const pal = dualPalette(li);
       const ok = !!(c.seenBy && c.seenBy[li]);
-      const x = bx + k * 22;
-      ctx.beginPath();
-      ctx.arc(x, by, 9, 0, Math.PI * 2);
-      ctx.fillStyle = ok ? 'rgba(140,226,255,0.9)' : 'rgba(10,14,22,0.8)';
+      const x = startX + k * gap;
+
+      ctx.save();
+      if (ok) {
+        ctx.shadowColor = `rgba(${pal.mid},0.9)`;
+        ctx.shadowBlur = quality.tier.shadows ? 10 : 0;
+      }
+      if (pal.shape === 'diamond') {
+        diamondIso(ctx, x, by, 7.6);
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, by, 6.6, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = ok ? `rgba(${pal.mid},0.95)` : 'rgba(10,14,22,0.84)';
       ctx.fill();
-      ctx.strokeStyle = ok ? 'rgba(190,244,255,0.95)' : 'rgba(200,214,236,0.4)';
-      ctx.lineWidth = 1.2;
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = ok ? `rgba(${pal.core},0.98)` : `rgba(${pal.mid},0.62)`;
+      ctx.lineWidth = ok ? 1.4 : 1.7;
       ctx.stroke();
-      ctx.fillStyle = ok ? '#06202a' : 'rgba(210,222,240,0.75)';
-      ctx.font = `600 12px ${FONT_UI}`;
-      ctx.fillText(String(li + 1), x, by + 1);
+      ctx.restore();
     });
-    ctx.fillStyle = on === need.length ? 'rgba(150,232,255,0.95)' : 'rgba(210,222,240,0.75)';
-    ctx.font = `600 13px ${FONT_UI}`;
-    ctx.fillText(`${on}/${need.length}`, bx + (need.length * 22) / 2 + 18, by + 1);
   }
   ctx.restore();
 }
@@ -960,11 +1085,17 @@ function drawNudge(ctx, g, time) {
 
 function drawHoldMeter(ctx, g, time) {
   if (g.phase !== 'play') return;
+  const isBeam = g.mode === 'beam';
+  const req = isBeam && g.beam ? (g.beam.holdTarget || HOLD_TIME) : HOLD_TIME;
+  const hold = isBeam && g.beam ? g.beam.hold : g.holdTime;
+  const inGrace = isBeam && !!(g.beam && g.beam.inHoldGrace);
+  const k = Math.max(0, Math.min(1, hold / req));
+  const allLit = g.allLit;
+
+  // 全 60 关 100% 统一：居中 3 段保持进度条 (x=210, y=1070, w=300, h=8)
   const w = 300;
   const x = (VIEW.w - w) / 2;
   const y = 1070;
-  const k = Math.min(1, g.holdTime / HOLD_TIME);
-  const allLit = g.allLit;
 
   ctx.save();
   roundRect(ctx, x, y, w, 8, 4);
@@ -975,61 +1106,137 @@ function drawHoldMeter(ctx, g, time) {
     const g2 = ctx.createLinearGradient(x, 0, x + w, 0);
     g2.addColorStop(0, `rgba(${WARM},0.85)`);
     g2.addColorStop(1, `rgba(${COOL},0.95)`);
+    ctx.globalAlpha = inGrace ? 0.65 + 0.3 * Math.sin(time * 8) : 1;
     ctx.fillStyle = g2;
     ctx.fill();
+    ctx.globalAlpha = 1;
   }
-  // 3 秒刻度
+  // 3 秒分段刻度
   for (let i = 1; i < 3; i++) {
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(x + (w * i) / 3, y - 1, 1, 10);
   }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  if (allLit) {
-    ctx.fillStyle = `rgba(${COOL},${0.85 + 0.15 * Math.sin(time * 8)})`;
+  if (allLit || (inGrace && hold > 0.01)) {
+    const a = inGrace ? 0.62 + 0.28 * Math.sin(time * 8) : 0.85 + 0.15 * Math.sin(time * 8);
+    ctx.fillStyle = `rgba(${COOL},${a})`;
     ctx.font = `600 24px ${FONT_UI}`;
-    ctx.fillText(`保持 ${g.holdTime.toFixed(1)} / ${HOLD_TIME.toFixed(0)} 秒`, VIEW.w / 2, y - 14);
-  } else if (g.teachBasic) {
-    // 基础规则只解释一次，后续关卡不再铺满这行字
-    ctx.fillStyle = 'rgba(190,204,224,0.42)';
-    ctx.font = `400 21px ${FONT_UI}`;
-    ctx.fillText('全部点亮并连续保持 3 秒', VIEW.w / 2, y - 14);
+    ctx.fillText(`保持 ${hold.toFixed(1)} / ${req.toFixed(0)} 秒`, VIEW.w / 2, y - 14);
   }
+  ctx.restore();
+}
+
+function drawClassicTutorial(ctx, g, time) {
+  if (g.phase !== 'play' || g.mode === 'beam' || !g.classicTut) return;
+  const view = tutorialView(g.classicTut);
+  // 全亮或进入第 2 步后静默收起全部引导元素（不显示“引导完成”或冗长结语）
+  if (view.done || view.index > 0 || g.allLit || !view.toast) return;
+
+  const L0 = g.lights && g.lights[0];
+  const goal = L0 && L0.goal;
+  const hideGuides = g.dragging;
+
+  if (!hideGuides && L0 && goal) {
+    const from = sceneToScreen(L0.pos, g.sceneLayout, g.sceneDir || 'cw');
+    const to = sceneToScreen(goal, g.sceneLayout, g.sceneDir || 'cw');
+    const pulse = 1 + Math.sin(time * 3.2) * 0.06;
+
+    // 呼吸虚线目标圈
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(to.x, to.y, 40 * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(124, 240, 196, 0.09)';
+    ctx.fill();
+    ctx.setLineDash([7, 6]);
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = 'rgba(124, 240, 196, 0.85)';
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    if (Math.hypot(to.x - from.x, to.y - from.y) > 8) {
+      const cycle = (time * 0.65) % 1;
+      let prog = 0;
+      let alpha = 0.86;
+      if (cycle < 0.14) {
+        prog = 0;
+        alpha = (cycle / 0.14) * 0.86;
+      } else if (cycle < 0.72) {
+        const u = (cycle - 0.14) / 0.58;
+        prog = u * u * (3 - 2 * u);
+      } else if (cycle < 0.9) {
+        prog = 1;
+      } else {
+        prog = 1;
+        alpha = (1 - (cycle - 0.9) / 0.1) * 0.86;
+      }
+      const px = from.x + (to.x - from.x) * prog;
+      const py = from.y + (to.y - from.y) * prog;
+      const ang = Math.atan2(to.y - from.y, to.x - from.x);
+
+      ctx.save();
+      ctx.globalAlpha = 0.56;
+      ctx.strokeStyle = 'rgba(239, 204, 134, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 7]);
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      drawVectorHand(ctx, px, py, ang, alpha, 'a');
+    }
+  }
+
+  // 顶部简洁 Toast（避开微信右上角胶囊与玩法带，仅显示动作指示）
+  const msg = view.toast;
+  ctx.save();
+  ctx.font = `600 21px ${FONT_UI}`;
+  const tw = ctx.measureText(msg).width;
+  const bw = Math.min(VIEW.w - 64, tw + 48);
+  const bx = (VIEW.w - bw) / 2;
+  const by = 204;
+  roundRect(ctx, bx, by, bw, 46, 23);
+  ctx.fillStyle = 'rgba(14, 22, 36, 0.94)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232, 205, 155, 0.28)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#F4ECE0';
+  ctx.fillText(msg, VIEW.w / 2, by + 23);
   ctx.restore();
 }
 
 function drawHud(ctx, g, time) {
   const lv = g.levelIndex;
+  const isBeam = g.mode === 'beam';
+  const beamCrystals = isBeam && g.beam && g.beam.result ? g.beam.result.crystals || [] : [];
+  const litN = isBeam
+    ? beamCrystals.filter((c) => c.ok).length
+    : g.crystals.filter((c) => c.lit).length;
+  const totalN = isBeam ? beamCrystals.length : g.crystals.length;
+
   ctx.save();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
-  ctx.fillStyle = `rgba(${WARM},0.55)`;
+  // 左对齐避让微信右上角胶囊安全区，且不显示多余顶部计时器
+  ctx.fillStyle = `rgba(${WARM},0.65)`;
   ctx.font = `500 20px ${FONT_UI}`;
-  ctx.fillText(`第 ${String(lv + 1).padStart(2, '0')} 关 · 共 ${LEVELS.length}`, 52, 84);
+  ctx.fillText(`第 ${String(lv + 1).padStart(2, '0')} 关 · 共 ${LEVELS.length}`, 40, 88);
 
-  ctx.fillStyle = 'rgba(236,242,252,0.92)';
-  ctx.font = `600 36px ${FONT_TITLE}`;
-  ctx.fillText(g.level.name, 50, 128);
+  ctx.fillStyle = 'rgba(244,236,224,0.95)';
+  ctx.font = `600 34px ${FONT_TITLE}`;
+  ctx.fillText(g.level.name, 38, 130);
 
-  const litN = g.crystals.filter((c) => c.lit).length;
   ctx.font = `500 19px ${FONT_UI}`;
-  ctx.fillStyle = `rgba(${COOL},0.62)`;
-  ctx.fillText(`水晶 ${litN} / ${g.crystals.length}`, 52, 162);
-  if (g.level.distance) {
-    ctx.fillStyle = `rgba(${WARM},0.5)`;
-    ctx.fillText(`移动 ${g.distance.toFixed(0)}`, 176, 162);
-  }
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(200,212,230,0.42)';
-  ctx.font = `400 20px ${FONT_UI}`;
-  ctx.fillText(fmtT(g.levelTime), VIEW.w - 52, 84);
-  if (g.lights.length > 1 && g.teachDual) {
-    ctx.fillStyle = `rgba(${WARM},0.4)`;
-    ctx.font = `400 17px ${FONT_UI}`;
-    ctx.fillText(`双光源 · 拖动第 ${g.active + 1} 盏`, VIEW.w - 52, 112);
-  }
+  ctx.fillStyle = `rgba(${COOL},0.72)`;
+  ctx.fillText(`水晶 ${litN} / ${totalN}`, 40, 162);
   ctx.restore();
 
   if (g.phase === 'play' && !g.removeMode) {
@@ -1038,14 +1245,13 @@ function drawHud(ctx, g, time) {
 
   if (!g.removeMode) drawHoldMeter(ctx, g, time);
 
-  // 教学文案：只在该机制首次引入的关卡出现
-  if (g.phase === 'play' && g.teach && g.levelTime < 11) {
-    const a = Math.min(1, (11 - g.levelTime) / 1.6) * (g.levelTime > 0.4 ? 1 : 0.2);
+  // 经典首次机制轻提示：4 秒后或首次全亮即撤
+  if (g.phase === 'play' && !isBeam && g.teach && !g.classicTut && !g.teachHidden && g.levelTime < 4) {
+    const a = Math.min(1, (4 - g.levelTime) / 0.8) * (g.levelTime > 0.2 ? 1 : 0.2);
     ctx.save();
     ctx.globalAlpha = a;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    // 文字按可用宽度自动缩字号，窄屏不会被裁掉
     let fs = 22;
     ctx.font = `400 ${fs}px ${FONT_UI}`;
     const maxW = VIEW.w - 56;
@@ -1055,7 +1261,6 @@ function drawHud(ctx, g, time) {
       ctx.font = `400 ${fs}px ${FONT_UI}`;
       tw = ctx.measureText(g.teach.text).width;
     }
-    // 给文字垫一层暗底，避免正好压在光源上读不清
     roundRect(ctx, VIEW.w / 2 - tw / 2 - 18, 1000, tw + 36, 36, 18);
     ctx.fillStyle = 'rgba(6,9,15,0.55)';
     ctx.fill();
@@ -1064,18 +1269,20 @@ function drawHud(ctx, g, time) {
     ctx.restore();
   }
 
-  // 提示：方向 / 高亮挡板 / 位置脉冲
-  if (g.hint) {
+  // 提示：方向 / 高亮挡板 / 位置脉冲（统一经 sceneToScreen 变换，防止旋转后错位）
+  if (g.hint && !isBeam) {
     if (g.hint.block) {
+      const spPoly = g.hint.block.map((pt) => sceneToScreen(pt, g.sceneLayout, g.sceneDir || 'cw'));
       ctx.save();
       ctx.globalCompositeOperation = addMode();
-      polyPath(ctx, g.hint.block);
+      polyPath(ctx, spPoly);
       ctx.strokeStyle = `rgba(${COOL},${0.5 + 0.3 * Math.sin(time * 5)})`;
       ctx.lineWidth = 3;
       ctx.stroke();
       ctx.restore();
     }
     if (g.hint.point) {
+      const sp = sceneToScreen(g.hint.point, g.sceneLayout, g.sceneDir || 'cw');
       ctx.save();
       ctx.globalCompositeOperation = addMode();
       ctx.strokeStyle = `rgba(${COOL},0.45)`;
@@ -1083,7 +1290,7 @@ function drawHud(ctx, g, time) {
       for (let i = 0; i < 3; i++) {
         const rr = 24 + i * 16 + Math.sin(time * 3 - i) * 4;
         ctx.beginPath();
-        ctx.arc(g.hint.point.x, g.hint.point.y, rr, 0, Math.PI * 2);
+        ctx.arc(sp.x, sp.y, rr, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
@@ -1102,20 +1309,46 @@ function drawHud(ctx, g, time) {
 
 }
 
+function drawForwardArrowGlyph(ctx, cx, cy, size = 1, stroke = 'rgba(244,236,224,0.92)') {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(size, size);
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2.8;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-15, 12);
+  ctx.quadraticCurveTo(-12, -5, 4, -5);
+  ctx.lineTo(4, -13);
+  ctx.lineTo(16, -2);
+  ctx.lineTo(4, 9);
+  ctx.lineTo(4, 2);
+  ctx.quadraticCurveTo(-7, 2, -15, 12);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawToast(ctx, g, time) {
-  // 轻提示
-  if (g.toastUntil > time) {
+  // 轻提示（与 game.toast 统一使用 g.t，避免视觉时钟暂停导致不消失）
+  const now = typeof g.t === 'number' ? g.t : time;
+  if (g.toastUntil > now) {
     ctx.save();
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(240,246,255,0.92)';
-    roundRect(ctx, 180, 560, 360, 56, 28);
-    ctx.fillStyle = 'rgba(12,16,24,0.92)';
-    ctx.fill();
-    ctx.strokeStyle = `rgba(${WARM},0.3)`;
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(240,246,255,0.9)';
+    ctx.textBaseline = 'middle';
     ctx.font = `400 20px ${FONT_UI}`;
-    ctx.fillText(g.toastMsg, VIEW.w / 2, 595);
+    const tw = ctx.measureText(g.toastMsg).width;
+    const bw = Math.min(VIEW.w - 64, Math.max(320, tw + 56));
+    const bx = (VIEW.w - bw) / 2;
+    roundRect(ctx, bx, 560, bw, 56, 28);
+    ctx.fillStyle = 'rgba(12,16,24,0.94)';
+    ctx.fill();
+    ctx.strokeStyle = `rgba(${WARM},0.34)`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(240,246,255,0.92)';
+    ctx.fillText(g.toastMsg, VIEW.w / 2, 588);
     ctx.restore();
   }
 }
@@ -1163,7 +1396,7 @@ function drawTitle(ctx, g, time) {
 
   ctx.fillStyle = 'rgba(206,218,236,0.62)';
   ctx.font = `400 25px ${FONT_UI}`;
-  ctx.fillText('拖动一点光，点亮所有水晶', VIEW.w / 2, 492);
+  ctx.fillText('投影与折反，点亮所有水晶', VIEW.w / 2, 492);
   ctx.fillText('并且连续保持 3 秒', VIEW.w / 2, 530);
 
   const unlocked = Math.min(g.save.unlocked, LEVELS.length - 1);
@@ -1172,7 +1405,7 @@ function drawTitle(ctx, g, time) {
     label: unlocked > 0 ? '继续' : '开始',
     sub: unlocked > 0
       ? `第 ${unlocked + 1} 关 · ${LEVELS[unlocked].name}`
-      : `${LEVELS.length} 关 · 从单光源到双侧水晶`,
+      : `${LEVELS.length} 关 · 光影与折反之旅`,
   });
   pill(ctx, g.ui.levels, { label: '选关' });
   pill(ctx, g.ui.skins, { label: `光源皮肤 · ${g.skin.name}` });
@@ -1232,60 +1465,130 @@ function audioToggle(ctx, g, r, on, label) {
   ctx.textAlign = 'center';
 }
 
-function drawWin(ctx, g, time) {
-  // 淡入进度用游戏时钟（winAt 记在 g.t 上），与装饰用的视觉时钟分开
-  const k = Math.min(1, (g.t - g.winAt) / 0.45);
+function drawWin(ctx, g) {
+  const elapsed = Math.max(0, g.t - g.winAt);
+  const k = Math.min(1, elapsed / 0.22); // 220ms 单向 alpha 淡入，坐标恒定零位移
   const r = g.result;
+  if (!r) return;
+  const last = g.levelIndex >= LEVELS.length - 1;
+
   ctx.save();
-  ctx.fillStyle = `rgba(4,5,9,${0.74 * k})`;
+  ctx.globalAlpha = k;
+  ctx.fillStyle = 'rgba(4,7,12,0.78)';
   ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+
+  // 固定坐标极简结算卡片 (80, 368, 560, 544)
+  const cardX = 80;
+  const cardY = 368;
+  const cardW = 560;
+  const cardH = 544;
+  roundRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fillStyle = 'rgba(14, 22, 36, 0.94)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232, 205, 155, 0.24)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // 右上角轻巧转发箭头 (582, 420)
+  const hoverShare = g.hoverBtn === 'share';
+  const pressedShare = g.pressedBtn && g.pressedBtn.name === 'share' && g.pressedBtn.until > g.t;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(582, 420, 26, 0, Math.PI * 2);
+  ctx.fillStyle = pressedShare
+    ? 'rgba(255, 205, 140, 0.24)'
+    : hoverShare
+      ? 'rgba(255, 255, 255, 0.14)'
+      : 'rgba(255, 255, 255, 0.06)';
+  ctx.fill();
+  ctx.strokeStyle = hoverShare ? 'rgba(239, 204, 134, 0.65)' : 'rgba(232, 205, 155, 0.28)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  drawForwardArrowGlyph(ctx, 582, 420, 0.78, 'rgba(244, 236, 224, 0.92)');
+  ctx.restore();
+
+  // 每次进程首个结算停留 700ms 后淡显「转发」1.8s（固定位置无弹跳）
+  if (!g.forwardHintShown && elapsed >= 0.7 && elapsed <= 2.5) {
+    const a = elapsed < 0.95 ? (elapsed - 0.7) / 0.25 : elapsed > 2.2 ? (2.5 - elapsed) / 0.3 : 1;
+    ctx.save();
+    ctx.globalAlpha = k * Math.max(0, Math.min(1, a));
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(239, 204, 134, 0.85)';
+    ctx.font = `500 18px ${FONT_UI}`;
+    ctx.fillText('转发', 546, 420);
+    ctx.restore();
+  }
+  if (elapsed > 2.5) g.forwardHintShown = true;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const y = 470 - (1 - k) * 24;
 
-  ctx.fillStyle = 'rgba(248,244,236,0.96)';
-  ctx.font = `500 70px ${FONT_TITLE}`;
-  ctx.fillText('影子落位', VIEW.w / 2, y);
+  // 诗意宋体标题
+  ctx.fillStyle = '#F4ECE0';
+  ctx.font = `600 ${last ? 42 : 52}px ${FONT_TITLE}`;
+  ctx.fillText(last ? '万象归光 · 圆满' : '光落成章', VIEW.w / 2, 472);
 
-  ctx.fillStyle = `rgba(${COOL},0.7)`;
-  ctx.font = `500 26px ${FONT_UI}`;
-  ctx.fillText(`用时 ${fmtT(r.time)}${r.newRecord ? ' · 新纪录' : ''}`, VIEW.w / 2, y + 64);
+  // 1px 细金线
+  ctx.fillStyle = '#EFCC86';
+  ctx.fillRect(VIEW.w / 2 - 34, 529, 68, 1.5);
 
-  if (r.optimal !== null) {
-    const dy = y + 130;
-    ctx.font = `400 21px ${FONT_UI}`;
-    const rows = [
-      ['本局移动', `${r.distance.toFixed(0)} px`, r.newDistRecord],
-      ['个人最短', `${r.personal.toFixed(0)} px`, false],
-      ['参考距离', `${r.optimal.toFixed(0)} px`, false],
-    ];
-    rows.forEach(([label, val, hot], i) => {
-      const yy = dy + i * 34;
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(150,165,190,0.66)';
-      ctx.fillText(label, 236, yy);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = hot ? `rgba(${COOL},0.95)` : i === 2 ? `rgba(${COOL},0.8)` : 'rgba(226,236,250,0.85)';
-      ctx.fillText(val, 484, yy);
-    });
+  // 副行：关号 · 关名（零时间 / 零保持 / 零距离）
+  ctx.fillStyle = '#9EB0C7';
+  ctx.font = `500 25px ${FONT_UI}`;
+  ctx.fillText(`第 ${r.levelNo} 关 · ${r.levelName}`, VIEW.w / 2, 577);
+
+  // 仅在重玩刷新个人最佳时间时显示极简「✦ 新纪录」
+  if (r.newRecord) {
+    ctx.fillStyle = '#7CF0C4';
+    ctx.font = `600 22px ${FONT_UI}`;
+    ctx.fillText('✦ 新纪录', VIEW.w / 2, 628);
   }
 
-  const last = g.levelIndex >= LEVELS.length - 1;
-  pill(ctx, g.ui.next, { active: true, label: last ? '回到首页' : '下一关' });
+  // 琥珀金主 CTA
+  const nr = g.ui.next;
+  ctx.save();
+  roundRect(ctx, nr.x, nr.y, nr.w, nr.h, 26);
+  ctx.fillStyle = '#EFCC86';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 238, 198, 0.55)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#141923';
+  ctx.font = `700 26px ${FONT_UI}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(last ? '回到首页' : '下一关', nr.x + nr.w / 2, nr.y + nr.h / 2 + 1);
+  ctx.restore();
+
+  // 次级双列按钮：重玩本关 | 选关
   pill(ctx, g.ui.again, { label: '重玩本关' });
-  pill(ctx, g.ui.share, { label: '生成分享卡片' });
-
-  if (last) {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(200,212,230,0.5)';
-    ctx.font = `400 18px ${FONT_UI}`;
-    ctx.fillText(`全部 ${LEVELS.length} 关 · 累计 ${fmtT(g.totalTime)}`, VIEW.w / 2, 700);
-  }
+  pill(ctx, g.ui.winLevels, { label: '选关' });
   ctx.restore();
 }
 
 /* ---------------- 弹窗 ---------------- */
+
+function drawPolicyRightLabel(ctx, row, leftText, policy) {
+  const cy = row.y + row.h / 2;
+  const maxRight = row.x + row.w - 24;
+  ctx.font = `500 22px ${FONT_UI}`;
+  const leftW = ctx.measureText(leftText).width;
+  const availW = row.w - 48 - leftW - 18;
+  ctx.font = `400 18px ${FONT_UI}`;
+  let txt = policy.label;
+  if (policy.showArrow && ctx.measureText(txt).width + 26 > availW && policy.shortLabel) {
+    txt = policy.shortLabel;
+  }
+  ctx.fillStyle = `rgba(${WARM},0.84)`;
+  ctx.textAlign = 'right';
+  if (policy.showArrow) {
+    ctx.fillText(txt, maxRight - 26, cy);
+    drawForwardArrowGlyph(ctx, maxRight - 11, cy, 0.52, `rgba(${WARM},0.92)`);
+  } else {
+    ctx.fillText(txt, maxRight, cy);
+  }
+}
 
 function drawHintPanel(ctx, g, time) {
   ctx.save();
@@ -1296,6 +1599,53 @@ function drawHintPanel(ctx, g, time) {
   ctx.fillStyle = 'rgba(248,244,236,0.96)';
   ctx.font = `500 44px ${FONT_TITLE}`;
   ctx.fillText('提示', VIEW.w / 2, 372);
+  const policyOpts = g.rewardPolicyOpts || {};
+
+  if (g.mode === 'beam') {
+    ctx.fillStyle = 'rgba(160,175,198,0.65)';
+    ctx.font = `400 19px ${FONT_UI}`;
+    ctx.fillText('逐级给出：解题思路 → 推荐落点', VIEW.w / 2, 416);
+    const beamTitles = ['① 查看思路提示', '② 显示目标落点'];
+    for (let i = 0; i < 2; i++) {
+      const row = g.hintRow(i);
+      const isRingActive = i === 1 && !!(g.beam && g.beam.hintRings);
+      const isUnlocked = i === 0 ? g.hintTier >= 1 : isRingActive || g.beamHintUnlocked();
+      const policy = i === 1 ? rewardPolicy('beamSnapHint', g, policyOpts) : { mode: 'free', label: '免费', showArrow: false };
+      roundRect(ctx, row.x, row.y, row.w, row.h, 16);
+      ctx.fillStyle = isUnlocked ? `rgba(${COOL},0.10)` : 'rgba(255,255,255,0.04)';
+      ctx.fill();
+      ctx.strokeStyle = isUnlocked ? `rgba(${COOL},0.45)` : 'rgba(255,255,255,0.09)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = isUnlocked ? `rgba(${COOL},0.95)` : 'rgba(220,230,244,0.85)';
+      ctx.font = `500 22px ${FONT_UI}`;
+      ctx.fillText(beamTitles[i], row.x + 24, row.y + row.h / 2);
+
+      ctx.textAlign = 'right';
+      ctx.font = `400 18px ${FONT_UI}`;
+      if (i === 0) {
+        ctx.fillStyle = isUnlocked ? `rgba(${COOL},0.65)` : 'rgba(200,212,230,0.55)';
+        ctx.fillText(isUnlocked ? '已开启' : '免费', row.x + row.w - 24, row.y + row.h / 2);
+      } else if (isRingActive) {
+        ctx.fillStyle = `rgba(${COOL},0.65)`;
+        ctx.fillText('已开启', row.x + row.w - 24, row.y + row.h / 2);
+      } else if (g.beamHintUnlocked()) {
+        ctx.fillStyle = `rgba(${COOL},0.75)`;
+        ctx.fillText('已解锁 · 开启', row.x + row.w - 24, row.y + row.h / 2);
+      } else if (policy.mode === 'free') {
+        ctx.fillStyle = 'rgba(200,212,230,0.55)';
+        ctx.fillText('免费', row.x + row.w - 24, row.y + row.h / 2);
+      } else {
+        drawPolicyRightLabel(ctx, row, beamTitles[i], policy);
+      }
+    }
+    pill(ctx, g.ui.close, { label: '关闭' });
+    ctx.restore();
+    return;
+  }
+
   ctx.fillStyle = 'rgba(160,175,198,0.6)';
   ctx.font = `400 19px ${FONT_UI}`;
   ctx.fillText('逐级给出：方向 → 关键物体 → 具体位置', VIEW.w / 2, 416);
@@ -1304,8 +1654,13 @@ function drawHintPanel(ctx, g, time) {
   for (let i = 0; i < 3; i++) {
     const row = g.hintRow(i);
     const tier = i + 1;
-    const unlocked = tier === 2 ? g.removed.size > 0 : g.hintTier >= tier;
-    const free = g.hintFree(tier);
+    const unlocked = tier === 2 ? false : tier === 3 ? g.positionGranted || g.hintTier >= 3 : g.hintTier >= tier;
+    const policy =
+      tier === 2
+        ? rewardPolicy('removeObstacle', g, policyOpts)
+        : tier === 3
+          ? rewardPolicy('positionHint', g, policyOpts)
+          : { mode: 'free', label: '免费', showArrow: false };
     roundRect(ctx, row.x, row.y, row.w, row.h, 16);
     ctx.fillStyle = unlocked ? `rgba(${COOL},0.10)` : 'rgba(255,255,255,0.04)';
     ctx.fill();
@@ -1322,16 +1677,15 @@ function drawHintPanel(ctx, g, time) {
     ctx.font = `400 18px ${FONT_UI}`;
     if (unlocked) {
       ctx.fillStyle = `rgba(${COOL},0.6)`;
-      ctx.fillText('已解锁', row.x + row.w - 24, row.y + row.h / 2);
-    } else if (tier === 2) {
+      ctx.fillText(tier === 3 && g.positionGranted ? '本局已解锁' : '已解锁', row.x + row.w - 24, row.y + row.h / 2);
+    } else if (tier === 2 && policy.mode === 'free') {
       ctx.fillStyle = 'rgba(200,212,230,0.5)';
-      ctx.fillText(free ? '自带一次' : '看广告后移除', row.x + row.w - 24, row.y + row.h / 2);
-    } else if (free) {
+      ctx.fillText('自带一次', row.x + row.w - 24, row.y + row.h / 2);
+    } else if (policy.mode === 'free') {
       ctx.fillStyle = 'rgba(200,212,230,0.5)';
       ctx.fillText('免费', row.x + row.w - 24, row.y + row.h / 2);
     } else {
-      ctx.fillStyle = `rgba(${WARM},0.75)`;
-      ctx.fillText('看广告解锁 ▶', row.x + row.w - 24, row.y + row.h / 2);
+      drawPolicyRightLabel(ctx, row, titles[i], policy);
     }
   }
   pill(ctx, g.ui.close, { label: '关闭' });
@@ -1349,7 +1703,8 @@ function drawAdModal(ctx, g, time) {
   ctx.fillText('激励视频', VIEW.w / 2, 500);
   ctx.fillStyle = 'rgba(150,165,190,0.6)';
   ctx.font = `400 20px ${FONT_UI}`;
-  ctx.fillText('模拟广告 · 接入微信后替换为真实广告位', VIEW.w / 2, 546);
+  const isWx = ads.provider === 'wx';
+  ctx.fillText(isWx ? '正在加载激励视频…' : '模拟广告 · 浏览器调试用，微信端走真实广告位', VIEW.w / 2, 546);
 
   const w = 360;
   const x = (VIEW.w - w) / 2;
@@ -1379,30 +1734,6 @@ function drawAdModal(ctx, g, time) {
 
 function adsDuration() {
   return 4.5;
-}
-
-function drawShareModal(ctx, g, time) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(4,5,9,0.92)';
-  ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-
-  if (g.shareCanvas) {
-    const w = 470;
-    const h = (g.shareCanvas.height / g.shareCanvas.width) * w;
-    const x = (VIEW.w - w) / 2;
-    const y = 120;
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.6)';
-    ctx.shadowBlur = quality.tier.shadows ? 30 : 0;
-    ctx.drawImage(g.shareCanvas, x, y, w, h);
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x, y, w, h);
-  }
-  pill(ctx, g.ui.saveImg, { active: true, label: '保存图片' });
-  pill(ctx, g.ui.close, { label: '关闭' });
-  ctx.restore();
 }
 
 /* ---------------- 移除障碍 ---------------- */
@@ -1460,8 +1791,8 @@ function drawRemoveUI(ctx, g, time) {
   ctx.restore();
 
   if (g.removeSel) {
-    const needsAd = !g.hintFree(2);
-    pill(ctx, g.ui.removeOk, { active: true, label: needsAd ? '看广告移除' : '移除' });
+    const policy = rewardPolicy('removeObstacle', g, g.rewardPolicyOpts || {});
+    pill(ctx, g.ui.removeOk, { active: true, label: policy.label });
   }
   pill(ctx, g.ui.removeCancel, { label: g.removeSel ? '换个目标' : '取消' });
 }
@@ -1496,6 +1827,7 @@ function drawLevels(ctx, g, time) {
   ctx.fillText(`已通关 ${cleared} / ${LEVELS.length}　·　点亮的关卡可以随时重玩`, 52, 158);
 
   const currentIdx = Math.min(g.save.unlocked, LEVELS.length - 1);
+  const hl = g.highlightCell && g.highlightCell.until > g.t ? g.highlightCell.index : -1;
   for (let i = 0; i < LEVELS.length; i++) {
     const c = g.levelCell(i);
     const isCleared = g.levelCleared(i);
@@ -1516,7 +1848,8 @@ function drawLevels(ctx, g, time) {
       ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.06)';
     }
-    ctx.lineWidth = isCurrent ? 2 : 1;
+    ctx.lineWidth = i === hl ? 3 : isCurrent ? 2 : 1;
+    if (i === hl) ctx.strokeStyle = 'rgba(239, 204, 134, 0.92)';
     ctx.stroke();
 
     ctx.textAlign = 'center';
@@ -1629,8 +1962,8 @@ function drawSkins(ctx, g, time) {
       ctx.fillStyle = 'rgba(214,224,238,0.7)';
       ctx.fillText('点击装备', r.x + r.w - 24, r.y + r.h / 2);
     } else {
-      ctx.fillStyle = `rgba(${WARM},0.8)`;
-      ctx.fillText('看广告解锁 ▶', r.x + r.w - 24, r.y + r.h / 2);
+      const policy = rewardPolicy('unlockSkin', g, { ...(g.rewardPolicyOpts || {}), skinId: sk.id });
+      drawPolicyRightLabel(ctx, r, sk.name, policy);
     }
   });
 
@@ -1642,55 +1975,58 @@ function drawSkins(ctx, g, time) {
   ctx.restore();
 }
 
+/* ---------------- 纯净场景绘制（供 5:4 分享封面复用） ---------------- */
+
+export function drawSceneOnly(ctx, g, time, opts = {}) {
+  if (!g) return;
+  if (g.mode === 'beam' && g.beam) {
+    drawBeamPlayfield(ctx, g.beam, time, { ...opts, clean: !!opts.clean });
+    return;
+  }
+  const M = sceneMatrix(g.sceneLayout, g.sceneDir || 'cw');
+  ctx.save();
+  ctx.transform(M.a, M.b, M.c, M.d, M.e, M.f);
+  if (g.wallR) drawWallPanel(ctx, g, g.wallR, g.bandsR, 'r');
+  if (g.wallL) drawWallPanel(ctx, g, g.wallL, g.bandsL, 'l');
+  if (quality.tier.beams) drawBeams(ctx, g, time);
+  drawBlocks(ctx, g);
+  drawMovers(ctx, g, time);
+  drawLights(ctx, g, time);
+  drawCrystals(ctx, g, time);
+  ctx.restore();
+}
+
 /* ---------------- 主绘制 ---------------- */
 
 export function draw(ctx, g, time) {
   // ---- 背景层：cover 铺满整个窗口（含信箱区），消除上下黑条 ----
   drawFullBleed(ctx, g, time);
 
-  // ---- 玩法层：整体顺时针 90°，铺进上方玩法带 ----
+  // ---- 玩法层 ----
   if (g.phase !== 'title' && g.phase !== 'levels') {
-    const M = sceneMatrix(g.sceneLayout, g.sceneDir || 'cw');
-    ctx.save();
-    ctx.transform(M.a, M.b, M.c, M.d, M.e, M.f);
-    if (g.wallR) drawWallPanel(ctx, g, g.wallR, g.bandsR, 'r');
-    if (g.wallL) drawWallPanel(ctx, g, g.wallL, g.bandsL, 'l');
-    if (quality.tier.beams) drawBeams(ctx, g, time);
-    drawBlocks(ctx, g);
-    drawMovers(ctx, g, time);
-    drawLights(ctx, g, time);
-    drawCrystals(ctx, g, time);
-    ctx.restore();
+    drawSceneOnly(ctx, g, time);
   }
 
   if (g.phase === 'title') drawTitle(ctx, g, time);
   else if (g.phase === 'levels') drawLevels(ctx, g, time);
   else {
     drawHud(ctx, g, time);
+    if (g.phase === 'play' && g.mode !== 'beam') drawClassicTutorial(ctx, g, time);
     if (g.removeMode) drawRemoveUI(ctx, g, time);
-    if (g.phase === 'win') drawWin(ctx, g, time);
+    if (g.phase === 'win') drawWin(ctx, g);
   }
 
-  if (g.phase === 'play') drawLightBadges(ctx, g, time);
-  if (g.nudge && nudgeVisible(g.nudge, g.t) && g.phase === 'play') drawNudge(ctx, g, time);
+  if (g.phase === 'play' && g.mode !== 'beam') drawLightBadges(ctx, g, time);
+  if (g.nudge && nudgeVisible(g.nudge, g.t) && g.phase === 'play' && g.mode !== 'beam') drawNudge(ctx, g, time);
 
-  drawToast(ctx, g, time);
   if (g.modal === 'skins') drawSkins(ctx, g, time);
   if (g.modal === 'hint') drawHintPanel(ctx, g, time);
   if (g.modal === 'ad') drawAdModal(ctx, g, time);
-  if (g.modal === 'share') drawShareModal(ctx, g, time);
+  drawToast(ctx, g, time); // toast 在模态之上绘制，避免转发/奖励反馈被面板遮住
 
   if (g.fade > 0.001) {
     ctx.save();
     ctx.fillStyle = `rgba(4,5,9,${g.fade})`;
-    ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-    ctx.restore();
-  }
-
-  if (g.shake > 0.001) {
-    ctx.save();
-    ctx.globalCompositeOperation = addMode();
-    ctx.fillStyle = `rgba(${COOL},${0.06 * g.shake})`;
     ctx.fillRect(0, 0, VIEW.w, VIEW.h);
     ctx.restore();
   }
