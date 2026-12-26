@@ -17,7 +17,7 @@ const SAVE_KEY = 'projection.save.v3';
 const OLD_KEYS = ['projection.save.v2', 'projection.save.v1'];
 const SAME_BEST_SET = new Set(LEGACY_SAME_BEST_IDS);
 const SHARE_HIDE_WINDOW_MS = 4000;
-const SHARE_MIN_AWAY_MS = 2500;
+const SHARE_MIN_AWAY_MS = 1800;
 const SHARE_EXPIRE_MS = 60000;
 
 function normalize(s) {
@@ -248,7 +248,7 @@ export class Game {
     this.runId += 1;
     this.levelIndex = idx;
     this.level = lv;
-    this.cancelPendingReward();
+    this._abortPendingReward();
     this.clearTransient();
     this.hint = null;
     this.hintTier = 0;
@@ -342,7 +342,7 @@ export class Game {
     this.winAt = this.t;
     this.dragging = false;
     this.modal = null;
-    this.cancelPendingReward();
+    this._abortPendingReward();
     sfx.stopHold();
     sfx.win();
 
@@ -572,7 +572,7 @@ export class Game {
     this.phase = 'win';
     this.winAt = this.t;
     this.holdTime = HOLD_TIME;
-    this.cancelPendingReward();
+    this._abortPendingReward();
     sfx.win();
 
     const id = this.level.id || this.levelIndex + 1;
@@ -727,6 +727,9 @@ export class Game {
       return policy;
     }
 
+    const policyPlatform = (this.rewardPolicyOpts && this.rewardPolicyOpts.platform) || plat.kind;
+    const settlement = policyPlatform === 'wx' ? 'wx' : 'web';
+
     const now = this.getNow();
     const token = ++this.adToken;
     this.dragging = false;
@@ -738,6 +741,7 @@ export class Game {
       levelId: (this.level && this.level.id) || 0,
       phase: this.phase,
       action,
+      settlement,
       targetKey: meta.targetKey || '',
       placement: policy.placement,
       issuedMs: now,
@@ -751,36 +755,48 @@ export class Game {
     this.pendingReward = pending;
     this._pendingApply = apply;
 
-    // 前台 4s 内未收到 onHide 自动取消（避免卡死输入/时钟）
+    // 微信端：前台 4s 内未收到 onHide 自动取消；Web 端：不设 4s noHide，仅保留 60s 安全过期兜底
     if (typeof setTimeout === 'function') {
-      this._pendingTimer = setTimeout(() => {
-        if (this.pendingReward && this.pendingReward.token === token && !this.pendingReward.settled && this.pendingReward.hiddenMs === null) {
-          this.cancelPendingReward('未检测到切换，可重试');
-        }
-      }, SHARE_HIDE_WINDOW_MS);
+      if (settlement === 'wx') {
+        this._pendingTimer = setTimeout(() => {
+          if (this.pendingReward && this.pendingReward.token === token && !this.pendingReward.settled && this.pendingReward.hiddenMs === null) {
+            this.cancelPendingReward(token, '未检测到切换，可重试');
+          }
+        }, SHARE_HIDE_WINDOW_MS);
+      } else {
+        this._pendingTimer = setTimeout(() => {
+          if (this.pendingReward && this.pendingReward.token === token && !this.pendingReward.settled) {
+            this.cancelPendingReward(token, '已过期，请重新尝试');
+          }
+        }, SHARE_EXPIRE_MS);
+      }
     }
 
     if (typeof this.onShareReward !== 'function') {
-      this.cancelPendingReward('暂时无法转发');
+      this.cancelPendingReward(token, '暂时无法转发');
       return policy;
     }
 
     try {
       const res = this.onShareReward(this, pending);
       if (res && res.ok === false) {
-        this.cancelPendingReward('暂时无法转发');
+        this.cancelPendingReward(token, '暂时无法转发');
       }
     } catch {
-      this.cancelPendingReward('暂时无法转发');
+      this.cancelPendingReward(token, '暂时无法转发');
     }
     return policy;
   }
 
-  cancelPendingReward(msg = '') {
+  _clearPendingTimer() {
     if (this._pendingTimer !== null) {
       clearTimeout(this._pendingTimer);
       this._pendingTimer = null;
     }
+  }
+
+  _abortPendingReward(msg = '') {
+    this._clearPendingTimer();
     const had = !!this.pendingReward;
     if (this.pendingReward) this.pendingReward.settled = true;
     this.pendingReward = null;
@@ -788,27 +804,64 @@ export class Game {
     if (had && msg) this.toast(msg);
   }
 
-  /** 应用切后台（墙钟）：仅接受发起后 0..4000ms 内首次 hide */
+  completePendingReward(token, source = 'shareTrial', successToast = '') {
+    const p = this.pendingReward;
+    if (!p || p.settled || typeof token !== 'number' || p.token !== token) return false;
+    const now = this.getNow();
+    const expired = now > p.expiresMs;
+    const sameContext =
+      p.token === this.adToken &&
+      p.runId === this.runId &&
+      p.levelId === ((this.level && this.level.id) || 0) &&
+      p.phase === this.phase &&
+      this.modal !== 'ad';
+    const apply = this._pendingApply;
+    this._clearPendingTimer();
+    p.settled = true;
+    this.pendingReward = null;
+    this._pendingApply = null;
+    if (expired || !sameContext) {
+      if (expired) this.toast('已过期，请重新尝试');
+      return false;
+    }
+    try {
+      if (typeof apply === 'function') apply(source);
+      if (successToast) this.toast(successToast);
+    } finally {
+      if (!this.hidden && this.modal !== 'ad') sfx.resume();
+    }
+    return true;
+  }
+
+  cancelPendingReward(token, msg = '') {
+    const p = this.pendingReward;
+    if (!p || p.settled || typeof token !== 'number' || p.token !== token) return false;
+    this._clearPendingTimer();
+    p.settled = true;
+    this.pendingReward = null;
+    this._pendingApply = null;
+    if (msg) this.toast(msg);
+    return true;
+  }
+
+  /** 应用切后台（墙钟）：仅微信端 shareTrial 状态机接受发起后 0..4000ms 内首次 hide */
   onAppHide(nowMs = this.getNow()) {
     const p = this.pendingReward;
-    if (!p || p.settled || p.hiddenMs !== null) return false;
+    if (!p || p.settled || p.settlement !== 'wx' || p.hiddenMs !== null) return false;
     const dt = nowMs - p.issuedMs;
     if (dt >= 0 && dt <= SHARE_HIDE_WINDOW_MS) {
       p.hiddenMs = nowMs;
-      if (this._pendingTimer !== null) {
-        clearTimeout(this._pendingTimer);
-        this._pendingTimer = null;
-      }
+      this._clearPendingTimer();
       return true;
     }
-    this.cancelPendingReward('未检测到切换，可重试');
+    this.cancelPendingReward(p.token, '未检测到切换，可重试');
     return false;
   }
 
-  /** 应用回前台（墙钟）：原子结算一次，切关/过期/短返均不发奖 */
+  /** 应用回前台（墙钟）：仅微信端 shareTrial 状态机原子结算一次，切关/过期/短返均不发奖 */
   onAppShow(nowMs = this.getNow()) {
     const p = this.pendingReward;
-    if (!p || p.settled) return false;
+    if (!p || p.settled || p.settlement !== 'wx') return false;
     if (p.hiddenMs === null) return false;
 
     const apply = this._pendingApply;
@@ -821,10 +874,7 @@ export class Game {
     const awayMs = nowMs - p.hiddenMs;
 
     // 原子清理，防止重复 onShow 重入
-    if (this._pendingTimer !== null) {
-      clearTimeout(this._pendingTimer);
-      this._pendingTimer = null;
-    }
+    this._clearPendingTimer();
     p.settled = true;
     this.pendingReward = null;
     this._pendingApply = null;
@@ -838,7 +888,7 @@ export class Game {
       this.modal = p.returnModal;
       this.removeMode = p.returnRemoveMode;
       this.removeSel = p.returnRemoveSel;
-      this.toast('已返回，未领取');
+      this.toast('请转发给好友后返回领取');
       return false;
     }
 
@@ -907,15 +957,18 @@ export class Game {
     };
     if (tier === 3) {
       this.requestReward('positionHint', apply, { targetKey: `pos:${this.level.id}` });
-    } else if (this.hintFree(tier)) {
-      apply('free');
+    } else if (tier === 2) {
+      this.requestReward('removeObstacle', apply, { targetKey: `rm:${this.level.id}` });
     } else {
-      this.startAd(() => apply('video'), { placement: 'hint' });
+      apply('free');
     }
   }
 
   startAd(onDone, opts = {}) {
-    if (this.modal === 'ad' || ads.isBusy()) return; // 防重复点击 / 并发展示
+    if (this.pendingReward || this.modal === 'ad' || ads.isBusy()) {
+      if (this.pendingReward) this.toast('当前操作正在进行，请稍候');
+      return; // 防重复点击 / 并发展示 / 与 shareTrial 双向互斥
+    }
     const placement = opts && opts.placement ? opts.placement : 'default';
 
     // 微信端未配置广告位时直接温和提示，不闪烁黑屏遮罩、不打断背景音乐
@@ -1119,7 +1172,7 @@ export class Game {
     this.levelsFrom = null;
     this.highlightCell = null;
     this.hidden = false; // 微信切后台 / 系统中断
-    this.cancelPendingReward();
+    this._abortPendingReward();
     this.nudge = createNudgeState();
     if (this.save && this.save.audio) {
       sfx.setBgm(this.save.audio.bgm);

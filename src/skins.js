@@ -21,7 +21,7 @@ export const SKINS = [
   {
     id: 'azure',
     name: '青焰',
-    tag: '广告解锁',
+    tag: '转发解锁',
     desc: '冷白的光柱，尾迹像水一样散开',
     free: false,
     core: '244,255,255',
@@ -37,7 +37,7 @@ export const SKINS = [
   {
     id: 'ember',
     name: '赤潮',
-    tag: '广告解锁',
+    tag: '转发解锁',
     desc: '更粗的光柱，边缘烧得发红',
     free: false,
     core: '255,246,238',
@@ -53,7 +53,7 @@ export const SKINS = [
   {
     id: 'gilded',
     name: '星砂',
-    tag: '广告解锁',
+    tag: '转发解锁',
     desc: '金色的光，走一路洒一路碎屑',
     free: false,
     core: '255,255,246',

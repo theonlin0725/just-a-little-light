@@ -351,3 +351,61 @@ export function createShareController({ drawSceneOnly, onToast, getTime, getPrev
     _drawCoverCanvas: drawCoverCanvas,
   };
 }
+
+/**
+ * Web 端激励转发结算（纯函数可单测，不直接触碰 window/document/localStorage）。
+ * 严格遵循：
+ *  - 仅当 navigator.share Promise 真实 resolve，或 clipboard.writeText Promise 真实 resolve 时发奖；
+ *  - AbortError 取消不发奖并温和提示「请转发给好友后返回领取」；
+ *  - NotAllowedError / 其他异常 / clipboard 拒绝或缺失一律不发奖并提示「暂时无法转发，请重试」；
+ *  - 全程携带精确 token，绝不误取消或误结算其他单据。
+ */
+export function handleWebShareReward(g, pending, { title, url, nav } = {}) {
+  if (!g || !pending || typeof pending.token !== 'number') return { ok: false };
+  const token = pending.token;
+  const n = nav !== undefined ? nav : (typeof navigator !== 'undefined' ? navigator : null);
+
+  if (n && typeof n.share === 'function') {
+    try {
+      Promise.resolve(n.share({ title, url })).then(
+        () => g.completePendingReward(token, 'shareTrial'),
+        (e) => {
+          if (e && e.name === 'AbortError') {
+            g.cancelPendingReward(token, '请转发给好友后返回领取');
+          } else {
+            g.cancelPendingReward(token, '暂时无法转发，请重试');
+          }
+        }
+      );
+      return { ok: true, channel: 'web-share' };
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        g.cancelPendingReward(token, '请转发给好友后返回领取');
+      } else {
+        g.cancelPendingReward(token, '暂时无法转发，请重试');
+      }
+      return { ok: true, channel: 'web-share-sync-error' };
+    }
+  }
+
+  if (n && n.clipboard && typeof n.clipboard.writeText === 'function') {
+    try {
+      Promise.resolve(n.clipboard.writeText(url)).then(
+        () => {
+          const doneMsg = pending.action === 'unlockSkin'
+            ? '已复制分享链接，已解锁皮肤'
+            : '已复制分享链接，已解锁提示';
+          g.completePendingReward(token, 'shareTrial', doneMsg);
+        },
+        () => g.cancelPendingReward(token, '暂时无法转发，请重试')
+      );
+      return { ok: true, channel: 'clipboard' };
+    } catch {
+      g.cancelPendingReward(token, '暂时无法转发，请重试');
+      return { ok: true, channel: 'clipboard-sync-error' };
+    }
+  }
+
+  g.cancelPendingReward(token, '暂时无法转发，请重试');
+  return { ok: true, channel: 'unavailable' };
+}

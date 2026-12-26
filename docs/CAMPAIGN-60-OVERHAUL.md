@@ -21,7 +21,7 @@
 5. **轻巧转发箭头 + 微信原生双菜单 + `shareTrial` 转发钩子**：
    - 结算卡右上角 `(582, 420)` 弧形转发箭头（触区 `92×92`），关联白名单 `query: 'level=X'` 与离屏 `500×400` 5:4 纯净场景封面（`toTempFilePathSync`，失败优雅回退无图）。
    - 启动一次性注册 `wx.onShareAppMessage`、`wx.onShareTimeline`、`wx.showShareMenu`（含单次降级）。
-   - 四个激励点（经典移障碍、经典位置提示、光学落点提示、解锁皮肤）统一经 `src/reward-policy.js` 决策：配置真实 `adunit-xxx` 自动走激励视频；无广告位时按 `config/wechat.config.json` 中 `noAdPolicy` 运行，当前默认 `"shareTrial"`（转发切后台/回前台 ≥ 2.5s 发体验权益；文档注明微信客户端无法验证好友是否真正送达），上线前可 1 行切为 `"claim"`。
+   - 四个激励点（经典移障碍、经典位置提示、光学落点提示、解锁皮肤）统一经 `src/reward-policy.js` 决策：配置真实 `adunit-xxx` 自动走激励视频；无广告位时按 `config/wechat.config.json` 中 `noAdPolicy` 运行，当前默认 `"shareTrial"`（转发切后台/回前台 ≥ 1.8s 发体验权益；文档注明微信客户端无法验证好友是否真正送达），上线前可 1 行切为 `"claim"`。
 6. **隔离的管理员测试视角（`src/test-access.js`）**：
    - 支持 `admin=1` 启动参数（可叠加 `&level=60`）与「首页标题 / 选关标题快速 5 连击」双入口开启/退出。
    - 内存克隆独立 `Game` 实例（空写回调），顶部显示可点击 `ADMIN` 徽标，绝不污染普通玩家 `projection.save.v3`。

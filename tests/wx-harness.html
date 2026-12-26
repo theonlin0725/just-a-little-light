@@ -266,6 +266,29 @@ window.addEventListener('unhandledrejection', (e) => {
     ok(wx.__adLog.created === 0, '广告位为空时不创建广告实例');
     ok(!game.__rewarded0 && game.modal === null, '广告位为空时不发奖且回到游戏');
 
+    // 无广告位时皮肤解锁走原生转发 shareTrial（onHide → onShow 满 1.8s 后解锁装备并写存档）
+    const origDateNow = Date.now;
+    let fakeNow = origDateNow();
+    Date.now = () => fakeNow;
+    try {
+      const shareBeforeSkin = wx.__shareLog.calls.length;
+      game.modal = 'skins';
+      game.unlockSkin('ember');
+      ok(wx.__shareLog.calls.length === shareBeforeSkin + 1 && !!game.pendingReward, '无广告位时点击皮肤触发微信原生 shareAppMessage');
+      wx.__fire('hide', {});
+      fakeNow += 1000;
+      wx.__fire('show', {});
+      ok(!game.skinUnlocked('ember'), '皮肤转发短返不解锁');
+      game.unlockSkin('ember');
+      wx.__fire('hide', {});
+      fakeNow += 2000;
+      wx.__fire('show', {});
+      ok(game.skinUnlocked('ember') && game.skin.id === 'ember' && wx.__store['projection.save.dev.v1'] && wx.__store['projection.save.dev.v1'].includes('ember'), '皮肤转发返回满 1.8s 后解锁装备并持久化');
+      game.modal = null;
+    } finally {
+      Date.now = origDateNow;
+    }
+
     // 装上测试广告位，继续验证真实链路
     qa.ads.configure({ provider: 'wx', adUnitId: 'adunit-test' });
     const hintBtn = game.bottomBar.find((b) => b.id === 'hint');

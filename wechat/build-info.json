@@ -1,6 +1,6 @@
 {
-  "buildId": "f316173ff6ed",
-  "builtAt": "2026-12-25T03:07:04.116Z",
+  "buildId": "a973b4ac3e2e",
+  "builtAt": "2026-12-26T17:21:58.692Z",
   "channel": "release",
   "defaultMode": "classic",
   "appid": "wxa2d0086126adf6fb",
@@ -15,8 +15,8 @@
   "testAccess": false,
   "minified": true,
   "libVersion": "2.32.3",
-  "bytes": 274841,
-  "sha256": "79e23aaccc3299a6c2ec2a84c54b30200cea75dc19ca8949670ca640e25f41fa",
+  "bytes": 276267,
+  "sha256": "5e3dc60e2ec606709a94f155c93145c6d4e6a631005d53c3854b6704c1623765",
   "hasRealQaModule": false,
   "hasRealTestAccessModule": false,
   "files": [

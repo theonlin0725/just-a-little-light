@@ -56,13 +56,13 @@ export function installQa({ getGame, testAccess, shareController, buildId, adUni
     simShareNoHide() {
       const g = cur();
       if (!g || !g.pendingReward) return false;
-      g.cancelPendingReward('未检测到切换，可重试');
+      g.cancelPendingReward(g.pendingReward.token, '未检测到切换，可重试');
       return true;
     },
     simShareError() {
       const g = cur();
       if (!g || !g.pendingReward) return false;
-      g.cancelPendingReward('暂时无法转发');
+      g.cancelPendingReward(g.pendingReward.token, '暂时无法转发');
       return true;
     },
     simShareExpire() {

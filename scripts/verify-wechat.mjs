@@ -83,8 +83,22 @@ async function verifyBundle(name, { expectChannel, expectQa, expectTestAccess, l
     ok(gameJs.includes(api), `${name} 包含原生转发能力 ${api}`);
   }
 
-  // 文案洁净度：无“引导完成”、无距离冗余、无旧“分享卡片”按钮
-  ok(!/引导完成|本局移动|个人最短|参考距离|分享卡片/.test(gameJs), `${name} 不含旧结语/距离标签/分享大按钮`);
+  // 文案洁净度：无“引导完成”、无距离冗余、无旧“分享卡片”按钮、无皮肤旧“广告解锁”标签
+  ok(!/引导完成|本局移动|个人最短|参考距离|分享卡片|tag:\s*["']广告解锁["']/.test(gameJs), `${name} 不含旧结语/距离标签/分享大按钮/广告解锁标签`);
+
+  // 无广告位 + 转发策略时，断言真实路由为转发解锁而非回落到广告/claim
+  const bundleAdConfigured = !!(info.adConfigured || info.adUnitId || (info.adUnitIds && (info.adUnitIds.hint || info.adUnitIds.skin)));
+  const bundlePolicy = String(info.noAdPolicy || 'shareTrial').trim();
+  if (!bundleAdConfigured && (bundlePolicy === 'share' || bundlePolicy === 'shareTrial')) {
+    ok(
+      gameJs.includes('转发解锁') && gameJs.includes('转发给好友免费获取') && gameJs.includes('转发给好友移除'),
+      `${name} 无广告位时包含完整转发解锁文案`
+    );
+    ok(!/var\s+\w+\s*=\s*"claim"/.test(gameJs) && gameJs.includes('"shareTrial"'), `${name} 无广告位默认路由为 shareTrial`);
+  }
+  if (expectChannel === 'release' || expectChannel === 'release-mirror') {
+    ok(gameJs.includes('projection.save.v3') && !gameJs.includes('projection.save.dev.v1'), `${name} 使用正式存档键 projection.save.v3`);
+  }
 
   // 严格隔离检查
   if (!expectQa && !expectTestAccess) {

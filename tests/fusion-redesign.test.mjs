@@ -18,7 +18,7 @@ const { draw } = await import('../src/render.js');
 const { LEVELS, CAMPAIGN_CHAPTERS } = await import('../src/levels-live.js');
 const { plat } = await import('../src/platform.js');
 const { rewardPolicy } = await import('../src/reward-policy.js');
-const { parseLaunchLevel, buildSharePayload, createShareController } = await import('../src/share.js');
+const { parseLaunchLevel, buildSharePayload, createShareController, handleWebShareReward } = await import('../src/share.js');
 const { createTestAccessController, createTapRecognizer, isTestAccessAllowed, ADMIN_BADGE_HIT } = await import('../src/test-access.js');
 const { beamWorldToScreen } = await import('../src/beam-view.js');
 const { handlePoint } = await import('../src/joystick.js');
@@ -141,12 +141,13 @@ console.log('\n[4] rewardPolicy 与 shareTrial 状态机全分支');
   const g = new Game({ loadSave: () => null, commitSave: () => {} });
   g.startLevel(30); // Lv 31 挑战光学关
   ok(rewardPolicy('beamSnapHint', g, { platform: 'wx', adUnitId: '', noAdPolicy: 'shareTrial' }).mode === 'shareTrial', '无广告默认 shareTrial');
+  ok(rewardPolicy('beamSnapHint', g, { platform: 'wx', adUnitId: '', noAdPolicy: 'share' }).mode === 'shareTrial', 'noAdPolicy=share 兼容转发策略');
   ok(rewardPolicy('beamSnapHint', g, { platform: 'wx', adUnitId: '', noAdPolicy: 'claim' }).mode === 'claim', '切换 claim 生效');
   ok(rewardPolicy('beamSnapHint', g, { platform: 'wx', adUnitId: 'adunit-h' }).mode === 'video', '有广告位走 video');
   ok(rewardPolicy('unlockSkin', g, { platform: 'wx', adUnitId: '', noAdPolicy: 'shareTrial', skinId: 'azure' }).mode === 'shareTrial', '无 skin 广告位走 shareTrial');
   ok(rewardPolicy('unlockSkin', g, { platform: 'wx', adUnitId: 'adunit-s', skinId: 'azure' }).mode === 'video', '有 skin 广告位走 video');
 
-  // shareTrial: 短返 0.5s 不发奖；长返 3s 发奖一次；重复 onShow 不重发
+  // shareTrial: 短返 1.7s 不发奖；满 1.8s 发奖一次；重复 onShow 不重发
   let now = 10000;
   let shared = 0;
   const gShare = new Game({
@@ -161,14 +162,14 @@ console.log('\n[4] rewardPolicy 与 shareTrial 状态机全分支');
   gShare.requestBeamHint(2);
   ok(!!gShare.pendingReward && shared === 1, '发起 shareTrial 创建 pending');
   gShare.onAppHide(now + 200);
-  const shortOk = gShare.onAppShow(now + 700);
-  ok(!shortOk && !gShare.beam.hintRings && gShare.toastMsg.includes('未领取'), '短返 0.5s 不发奖并保留面板');
+  const shortOk = gShare.onAppShow(now + 1900);
+  ok(!shortOk && !gShare.beam.hintRings && gShare.toastMsg.includes('请转发给好友后返回领取'), '短返 1.7s 不发奖并温和提示转发领取');
 
   gShare.requestBeamHint(2);
   gShare.onAppHide(now + 200);
-  const longOk = gShare.onAppShow(now + 3200);
+  const longOk = gShare.onAppShow(now + 2050);
   const dupOk = gShare.onAppShow(now + 3500);
-  ok(longOk && !dupOk && gShare.beam.hintRings === true && gShare.save.hints[31] === true, '长返 3s 原子发奖一次，重复 onShow 忽略');
+  ok(longOk && !dupOk && gShare.beam.hintRings === true && gShare.save.hints[31] === true, '离开 1.85s 原子发奖一次，重复 onShow 忽略');
 
   // 切关作废 pending
   gShare.startLevel(31);
@@ -184,6 +185,240 @@ console.log('\n[4] rewardPolicy 与 shareTrial 状态机全分支');
   gShare.onAppHide(now + 200);
   const expOk = gShare.onAppShow(now + 70000);
   ok(!expOk && !gShare.save.hints[33], '超过 60s 过期不发奖');
+
+  // 正式 release 模式（testAccess: false, adUnitId: ''）：4 个激励点渲染 0 次「看广告」
+  for (const k of Object.keys(store)) delete store[k];
+  const gRel = new Game({
+    saveKey: 'projection.save.v3',
+    getNow: () => now,
+    rewardPolicyOpts: { platform: 'wx', adUnitId: '', noAdPolicy: 'shareTrial' },
+  });
+  let relShareCalls = 0;
+  gRel.onShareReward = () => { relShareCalls++; return { ok: true }; };
+  // 1) 皮肤面板
+  gRel.modal = 'skins';
+  const { ctx: cs, texts: ts } = makeMockCtx();
+  draw(cs, gRel, 1.0);
+  ok(!ts.some((s) => s.includes('看广告')), '正式无广告态皮肤面板 0 处「看广告」');
+  ok(ts.filter((s) => s === '转发解锁').length === 3, '正式无广告态皮肤面板 3 款皮肤均显示「转发解锁」');
+  // 2) 经典关提示面板（第 13 关 tier >= 3）
+  gRel.modal = null;
+  gRel.startLevel(12);
+  gRel.modal = 'hint';
+  const { ctx: ch, texts: th } = makeMockCtx();
+  draw(ch, gRel, 1.0);
+  ok(!th.some((s) => s.includes('看广告')) && th.includes('转发给好友移除') && th.includes('转发给好友免费获取'),
+    '正式无广告态经典关提示面板显示转发文案且 0 处「看广告」');
+  // 3) 经典关移除确认条
+  gRel.modal = null;
+  gRel.enterRemoveMode();
+  gRel.removeSel = { kind: 'block', index: 0 };
+  const { ctx: cr, texts: tr } = makeMockCtx();
+  draw(cr, gRel, 1.0);
+  ok(!tr.some((s) => s.includes('看广告')) && tr.includes('转发给好友移除'),
+    '正式无广告态移除障碍条显示「转发给好友移除」且 0 处「看广告」');
+  // 4) 光学挑战关提示面板（第 31 关）
+  gRel.exitRemoveMode();
+  gRel.startLevel(30);
+  gRel.modal = 'hint';
+  const { ctx: cb, texts: tb } = makeMockCtx();
+  draw(cb, gRel, 1.0);
+  ok(!tb.some((s) => s.includes('看广告')) && tb.includes('转发给好友免费获取'),
+    '正式无广告态光学提示面板显示「转发给好友免费获取」且 0 处「看广告」');
+
+  // 皮肤转发解锁完整状态机（并发防重入 + 短返不解锁 + 满 1.8s 解锁装备并写 projection.save.v3）
+  gRel.modal = 'skins';
+  gRel.unlockSkin('azure');
+  gRel.unlockSkin('ember'); // 并发重入应被拦截
+  ok(relShareCalls === 1, '皮肤转发解锁并发防重入仅触发一次转发');
+  gRel.onAppHide(now + 100);
+  ok(!gRel.onAppShow(now + 1200) && !gRel.skinUnlocked('azure'), '皮肤转发短返不解锁');
+  gRel.unlockSkin('azure');
+  gRel.onAppHide(now + 100);
+  ok(gRel.onAppShow(now + 2100) && gRel.skinUnlocked('azure') && gRel.skin.id === 'azure', '皮肤转发返回后解锁并自动装备');
+  ok(!!store['projection.save.v3'] && store['projection.save.v3'].includes('azure'), '皮肤解锁持久化写入 projection.save.v3');
+
+  // 一旦填入真实 adUnitId，自动无缝切回「看广告解锁」
+  const gAd = new Game({
+    loadSave: () => null,
+    commitSave: () => {},
+    rewardPolicyOpts: { platform: 'wx', adUnitId: 'adunit-real-123', noAdPolicy: 'shareTrial' },
+  });
+  gAd.modal = 'skins';
+  const { ctx: csa, texts: tsa } = makeMockCtx();
+  draw(csa, gAd, 1.0);
+  ok(tsa.filter((s) => s.includes('看广告解锁')).length === 3, '配置真实 adUnitId 后皮肤面板自动切回「看广告解锁」');
+  gAd.modal = null;
+  gAd.startLevel(30);
+  gAd.modal = 'hint';
+  const { ctx: cba, texts: tba } = makeMockCtx();
+  draw(cba, gAd, 1.0);
+  ok(tba.some((s) => s.includes('看广告解锁')), '配置真实 adUnitId 后光学提示面板自动切回「看广告解锁」');
+
+  // --- 红队回归：P0-1 Web 端异步结算隔离与 token 防串单 ---
+  // 1) navigator.share 耗时 4500ms（> 4s noHide）真实 resolve 仍正常解锁
+  let webNow = 50000;
+  let resolveShare1;
+  const gWeb1 = new Game({
+    loadSave: () => null,
+    commitSave: () => {},
+    getNow: () => webNow,
+    rewardPolicyOpts: { platform: 'web', adUnitId: '', noAdPolicy: 'shareTrial' },
+  });
+  gWeb1.onShareReward = (gg, pending) => handleWebShareReward(gg, pending, {
+    title: 't',
+    url: 'http://localhost/?level=1',
+    nav: { share: () => new Promise((res) => { resolveShare1 = res; }) },
+  });
+  gWeb1.modal = 'skins';
+  gWeb1.unlockSkin('azure');
+  ok(!!gWeb1.pendingReward && gWeb1.pendingReward.settlement === 'web', 'Web 端标记 settlement=web');
+  webNow += 4500;
+  resolveShare1();
+  await new Promise((r) => setTimeout(r, 0));
+  ok(gWeb1.skinUnlocked('azure') && gWeb1.skin.id === 'azure', 'Web navigator.share 耗时 4.5s 后 resolve 仍正常解锁');
+
+  // 2) Web 期间触发 onAppHide + 2s onAppShow，随后 AbortError → 绝不解锁
+  let rejectShare2;
+  const gWeb2 = new Game({
+    loadSave: () => null,
+    commitSave: () => {},
+    getNow: () => webNow,
+    rewardPolicyOpts: { platform: 'web', adUnitId: '', noAdPolicy: 'shareTrial' },
+  });
+  gWeb2.onShareReward = (gg, pending) => handleWebShareReward(gg, pending, {
+    title: 't',
+    url: 'http://localhost/',
+    nav: { share: () => new Promise((_, rej) => { rejectShare2 = rej; }) },
+  });
+  gWeb2.modal = 'skins';
+  gWeb2.unlockSkin('ember');
+  const hidWeb = gWeb2.onAppHide(webNow + 100);
+  const shownWeb = gWeb2.onAppShow(webNow + 2100);
+  ok(!hidWeb && !shownWeb && !!gWeb2.pendingReward && !gWeb2.skinUnlocked('ember'), 'Web 端 onAppHide/onAppShow 绝不推进或结算 pendingReward');
+  rejectShare2(Object.assign(new Error('cancel'), { name: 'AbortError' }));
+  await new Promise((r) => setTimeout(r, 0));
+  ok(!gWeb2.skinUnlocked('ember') && !gWeb2.pendingReward && gWeb2.toastMsg.includes('请转发给好友后返回领取'),
+    'Web AbortError 不解锁并温和提示');
+
+  // 3) 发起单 A → 重开切单 B → 单 A 迟到 AbortError / resolve 均绝不影响单 B
+  let rejectA;
+  let resolveA2;
+  let callIdx = 0;
+  const gWeb3 = new Game({
+    loadSave: () => null,
+    commitSave: () => {},
+    getNow: () => webNow,
+    rewardPolicyOpts: { platform: 'web', adUnitId: '', noAdPolicy: 'shareTrial' },
+  });
+  gWeb3.onShareReward = (gg, pending) => handleWebShareReward(gg, pending, {
+    title: 't',
+    url: 'http://localhost/',
+    nav: {
+      share: () => {
+        callIdx++;
+        if (callIdx === 1) return new Promise((_, rej) => { rejectA = rej; });
+        if (callIdx === 2) return new Promise(() => {});
+        if (callIdx === 3) return new Promise((res) => { resolveA2 = res; });
+        return new Promise(() => {});
+      },
+    },
+  });
+  gWeb3.startLevel(12);
+  gWeb3.modal = 'skins';
+  gWeb3.unlockSkin('azure');
+  const tokenA = gWeb3.pendingReward.token;
+  gWeb3.startLevel(12); // 重开作废单 A
+  gWeb3.modal = 'skins';
+  gWeb3.unlockSkin('ember');
+  const tokenB = gWeb3.pendingReward.token;
+  ok(tokenA !== tokenB, '新单 B 生成独立 token');
+  rejectA(Object.assign(new Error('late abort'), { name: 'AbortError' }));
+  await new Promise((r) => setTimeout(r, 0));
+  ok(!!gWeb3.pendingReward && gWeb3.pendingReward.token === tokenB && !gWeb3.pendingReward.settled,
+    '单 A 迟到 AbortError 绝不取消新单 B');
+  gWeb3.startLevel(12);
+  gWeb3.modal = 'skins';
+  gWeb3.unlockSkin('azure');
+  gWeb3.startLevel(12);
+  gWeb3.modal = 'skins';
+  gWeb3.unlockSkin('gilded');
+  const tokenD = gWeb3.pendingReward.token;
+  resolveA2();
+  await new Promise((r) => setTimeout(r, 0));
+  ok(!gWeb3.skinUnlocked('azure') && !!gWeb3.pendingReward && gWeb3.pendingReward.token === tokenD,
+    '旧单迟到 resolve 绝不发奖且绝不影响当前新单');
+  gWeb3.cancelPendingReward(tokenD); // 清理定时器
+
+  // --- 红队回归：P0-2 失败/拒绝/缺失绝不当成功发奖 ---
+  const gFail = new Game({
+    loadSave: () => null,
+    commitSave: () => {},
+    getNow: () => webNow,
+    rewardPolicyOpts: { platform: 'web', adUnitId: '', noAdPolicy: 'shareTrial' },
+  });
+  // NotAllowedError
+  gFail.onShareReward = (gg, pending) => handleWebShareReward(gg, pending, {
+    title: 't', url: 'http://localhost/',
+    nav: { share: () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' })) },
+  });
+  gFail.unlockSkin('azure');
+  await new Promise((r) => setTimeout(r, 0));
+  ok(!gFail.skinUnlocked('azure') && !gFail.pendingReward && gFail.toastMsg.includes('暂时无法转发'),
+    'navigator.share NotAllowedError 绝不发奖并清理 pendingReward');
+  // clipboard.writeText reject
+  gFail.onShareReward = (gg, pending) => handleWebShareReward(gg, pending, {
+    title: 't', url: 'http://localhost/',
+    nav: { clipboard: { writeText: () => Promise.reject(new Error('no perm')) } },
+  });
+  gFail.unlockSkin('azure');
+  await new Promise((r) => setTimeout(r, 0));
+  ok(!gFail.skinUnlocked('azure') && !gFail.pendingReward,
+    'clipboard.writeText 拒绝绝不发奖并清理 pendingReward');
+  // clipboard API 缺失
+  gFail.onShareReward = (gg, pending) => handleWebShareReward(gg, pending, {
+    title: 't', url: 'http://localhost/',
+    nav: {},
+  });
+  gFail.unlockSkin('azure');
+  await new Promise((r) => setTimeout(r, 0));
+  ok(!gFail.skinUnlocked('azure') && !gFail.pendingReward,
+    '无 share 且无 clipboard 绝不发奖并清理 pendingReward');
+  // clipboard.writeText resolve 才解锁
+  gFail.onShareReward = (gg, pending) => handleWebShareReward(gg, pending, {
+    title: 't', url: 'http://localhost/',
+    nav: { clipboard: { writeText: () => Promise.resolve() } },
+  });
+  gFail.unlockSkin('azure');
+  await new Promise((r) => setTimeout(r, 0));
+  ok(gFail.skinUnlocked('azure') && !gFail.pendingReward && gFail.toastMsg.includes('已复制分享链接'),
+    'clipboard.writeText 真实 resolve 后解锁并提示已复制分享链接');
+
+  // --- 红队回归：P1-1 混配时 startAd 与 pendingReward 双向互斥 ---
+  const gMix = new Game({
+    loadSave: () => null,
+    commitSave: () => {},
+    getNow: () => webNow,
+    rewardPolicyOpts: { platform: 'wx', adUnitId: '', noAdPolicy: 'shareTrial' },
+  });
+  gMix.onShareReward = () => ({ ok: true });
+  gMix.startLevel(12);
+  gMix.modal = 'skins';
+  gMix.unlockSkin('azure');
+  const skinToken = gMix.pendingReward.token;
+  gMix.modal = null;
+  let adStarted = false;
+  gMix.startAd(() => { adStarted = true; }, { placement: 'hint' });
+  ok(!adStarted && gMix.modal !== 'ad' && !!gMix.pendingReward && gMix.pendingReward.token === skinToken,
+    'pendingReward 活跃期间 startAd 被互斥拦截且原单据完好');
+  gMix.cancelPendingReward(skinToken); // 清理定时器
+
+  // 清理本段测试中可能挂起的 Web 60s 定时器
+  gWeb1._abortPendingReward();
+  gWeb2._abortPendingReward();
+  gWeb3._abortPendingReward();
+  gFail._abortPendingReward();
+  gMix._abortPendingReward();
 }
 
 console.log('\n[5] 严格分享参数解析 / 锁关拦截 / 封面降级');
