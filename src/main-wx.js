@@ -1,18 +1,17 @@
 // 微信小游戏入口。
 // 复用同一套 Game / render / geometry / 关卡数据，只替换平台能力。
-//
 // 坐标只有一份真值：viewport.js 算出的 layout。
-// 绘制用 drawTransform(layout, 实际 canvas 尺寸)，触摸用 toLogical(layout)，
-// 两边都从同一个 layout 出发，不允许各算一套。
 
 import { plat, initWxPlatform, refreshWxEnvironment } from './platform.js';
 import { Game } from './game.js';
-import { draw } from './render.js';
+import { draw, drawSceneOnly } from './render.js';
 import { VIEW } from './levels-live.js';
 import { ads } from './ads.js';
 import { sfx } from './audio.js';
 import { contentStamp } from './content.js';
 import { installQa } from './qa-wx.js';
+import { createTestAccessController, isTestAccessAllowed } from './test-access.js';
+import { createShareController, parseLaunchLevel } from './share.js';
 import { createFrameRunner } from './frame.js';
 import { createCtxGuard } from './ctxguard.js';
 import { createVisualClock } from './clock.js';
@@ -23,21 +22,28 @@ import { planFrame, STEP } from './loop.js';
 
 /* 构建时由 scripts/build-wechat.mjs 注入（直接引用，打包器才能常量折叠） */
 const AD_UNIT_ID = __WX_AD_UNIT_ID__;
+const AD_UNIT_IDS = __WX_AD_UNIT_IDS__;
 const BUILD_ID = __WX_BUILD_ID__;
 const QA = __WX_QA__;
+const TEST_ACCESS = typeof __WX_TEST_ACCESS__ !== 'undefined' ? __WX_TEST_ACCESS__ : false;
+const CHANNEL = typeof __WX_CHANNEL__ !== 'undefined' ? __WX_CHANNEL__ : 'release';
 
 initWxPlatform(wx);
 
-// 真实广告：provider 固定 wx。adUnitId 为空时 ads 内部直接返回 unavailable，不创建实例
-ads.configure({ provider: 'wx', adUnitId: AD_UNIT_ID });
-if (!AD_UNIT_ID) {
-  console.warn('[ads] 未配置广告位 ID：激励视频返回"广告暂不可用"，不创建广告实例');
+// 真实广告：provider 固定 wx。支持单 adUnitId 与独立 adUnitIds（hint/skin）；均为空时各激励点按 noAdPolicy 处理
+ads.configure({ provider: 'wx', adUnitId: AD_UNIT_ID, adUnitIds: AD_UNIT_IDS });
+if (!ads.available) {
+  console.warn('[ads] 未配置广告位 ID：各激励点按 noAdPolicy 策略处理');
 }
 
 const canvas = plat.canvas;
 const ctx = canvas.getContext('2d');
 const guard = createCtxGuard(ctx);
-const game = new Game();
+
+const normalGame = new Game({
+  saveKey: CHANNEL === 'qa' ? 'projection.save.dev.v1' : CHANNEL === 'trial' ? 'projection.save.trial.v1' : 'projection.save.v3',
+});
+let game = normalGame;
 
 // 微信端默认标准画质（DPR 上限 2），失败会继续降级到 safe
 quality.set('standard');
@@ -46,11 +52,123 @@ quality.set('standard');
 let layout = computeLayout(plat.env);
 let transform = drawTransform(layout, canvas.width, canvas.height);
 
+const clock = createVisualClock();
+let previewGame = null;
+function getPreviewGame() {
+  if (!previewGame) {
+    previewGame = new Game({ loadSave: () => null, commitSave: () => {}, isTest: true });
+    previewGame.startLevel(0);
+  }
+  return previewGame;
+}
+
+const shareController = createShareController({
+  drawSceneOnly,
+  getTime: () => clock.time,
+  getPreviewGame,
+  onToast: (msg) => game.toast(msg),
+});
+
+normalGame.onForward = (g) => shareController.forward(g);
+normalGame.onShareReward = (g) => shareController.forward(g);
+normalGame.onWinPrewarm = (g) => shareController.prewarmWin(g);
+
+/* ---------------- 管理员测试视角（正式与镜像编译期 stub 剔除） ---------------- */
+const testAccess = TEST_ACCESS
+  ? createTestAccessController({
+      normalGame,
+      createGame: (opts) => new Game(opts),
+      allowed: isTestAccessAllowed({ platform: 'wx', channel: CHANNEL, wxApi: wx }),
+      onSwap: (nextGame) => {
+        game = nextGame;
+      },
+      onToast: () => {},
+    })
+  : null;
+
+/* ---------------- 热启来路提示条（游玩中不丢当前局） ---------------- */
+let inviteBanner = null; // { index, until }
+const INVITE_RECT = { x: 180, y: 214, w: 360, h: 58 };
+
+function drawInviteBanner() {
+  if (!inviteBanner || inviteBanner.until <= Date.now()) {
+    inviteBanner = null;
+    return;
+  }
+  const r = INVITE_RECT;
+  ctx.save();
+  ctx.fillStyle = 'rgba(14, 22, 36, 0.94)';
+  ctx.strokeStyle = 'rgba(239, 204, 134, 0.58)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  const rad = 29;
+  ctx.moveTo(r.x + rad, r.y);
+  ctx.arcTo(r.x + r.w, r.y, r.x + r.w, r.y + r.h, rad);
+  ctx.arcTo(r.x + r.w, r.y + r.h, r.x, r.y + r.h, rad);
+  ctx.arcTo(r.x, r.y + r.h, r.x, r.y, rad);
+  ctx.arcTo(r.x, r.y, r.x + r.w, r.y, rad);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#F4ECE0';
+  ctx.font = '600 21px sans-serif';
+  ctx.fillText(`前往第 ${inviteBanner.index + 1} 关`, r.x + r.w / 2, r.y + r.h / 2 + 1);
+  ctx.restore();
+}
+
+/* ---------------- 启动参数解析与去重（冷启/热启严格校验不越权） ---------------- */
+let lastLaunchFp = '';
+let coldConsumed = false;
+
+function fingerprintQuery(query) {
+  if (!query || typeof query !== 'object') return '';
+  const lv = query.level !== undefined ? String(query.level) : '';
+  const bm = query.beam !== undefined ? String(query.beam) : '';
+  const adm = query.admin !== undefined ? String(query.admin) : '';
+  if (!lv && !bm && !adm) return '';
+  return `l=${lv}|b=${bm}|a=${adm}`;
+}
+
+function handleLaunchQuery(query, { isCold = false } = {}) {
+  const fp = fingerprintQuery(query);
+  if (!fp) return;
+  if (!isCold && fp === lastLaunchFp) return;
+  lastLaunchFp = fp;
+
+  const targetIdx = parseLaunchLevel(query);
+  // 1. 启动参数 admin=1 仅冷启且环境允许时触发
+  if (isCold && testAccess && testAccess.allowed && String(query.admin || '') === '1') {
+    testAccess.enter({ openLevels: targetIdx === null, levelIndex: targetIdx });
+    return;
+  }
+  if (targetIdx === null) return;
+
+  if (isCold) {
+    game.tryEnterLevel(targetIdx);
+  } else if (game.phase === 'play' && game.levelIndex !== targetIdx) {
+    // 游玩中收到新分享卡片：展示 5s 可点轻条，未点不丢当前局
+    inviteBanner = { index: targetIdx, until: Date.now() + 5000 };
+  } else if (game.phase !== 'play') {
+    game.tryEnterLevel(targetIdx);
+  }
+}
+
+try {
+  const bootOpts = wx.getLaunchOptionsSync ? wx.getLaunchOptionsSync() : null;
+  if (bootOpts && bootOpts.scene !== 1155) {
+    coldConsumed = true;
+    handleLaunchQuery(bootOpts.query, { isCold: true });
+  }
+} catch {
+  /* 低版本忽略 */
+}
+
 function refreshViewport(reason) {
-  refreshWxEnvironment(wx); // 重新读窗口/安全区/胶囊，并同步 canvas backing
+  refreshWxEnvironment(wx);
   layout = computeLayout(plat.env);
   transform = drawTransform(layout, canvas.width, canvas.height);
-  // 个别运行时首次赋值不生效：下一帧再试一次，并把差异打出来
   const wantW = Math.round(plat.env.winW * plat.env.dpr);
   const wantH = Math.round(plat.env.winH * plat.env.dpr);
   if ((canvas.width !== wantW || canvas.height !== wantH) && !refreshViewport.retried) {
@@ -88,14 +206,37 @@ const touch = createTouchTracker({
     }
     sfx.unlock();
     const p = toLogical(layout, cx, cy);
+    if (inviteBanner && inviteBanner.until > Date.now()) {
+      if (p.x >= INVITE_RECT.x && p.x <= INVITE_RECT.x + INVITE_RECT.w && p.y >= INVITE_RECT.y && p.y <= INVITE_RECT.y + INVITE_RECT.h) {
+        const idx = inviteBanner.index;
+        inviteBanner = null;
+        game.tryEnterLevel(idx);
+        return;
+      }
+    }
+    if (testAccess) {
+      if (testAccess.handleBadgeDown(p.x, p.y)) return;
+      testAccess.tap.down(game, p.x, p.y);
+    }
     game.pointerDown(p.x, p.y);
   },
   onMove(cx, cy) {
-    if (!game.dragging) return;
     const p = toLogical(layout, cx, cy);
+    // 5 连击采样必须在早退之前
+    if (testAccess) testAccess.tap.move(p.x, p.y);
+    if (!game.dragging && game.mode !== 'beam') return;
     game.pointerMove(p.x, p.y);
   },
-  onEnd() {
+  onEnd(info) {
+    if (testAccess) {
+      const cancelled = !!(info && info.cancelled);
+      if (!cancelled && info && info.x !== null && info.y !== null) {
+        const p = toLogical(layout, info.x, info.y);
+        testAccess.tap.up(game, p.x, p.y, false);
+      } else {
+        testAccess.tap.up(game, null, null, true);
+      }
+    }
     game.pointerUp();
   },
 });
@@ -105,24 +246,43 @@ wx.onTouchMove((e) => touch.touchMove(e));
 wx.onTouchEnd((e) => touch.touchEnd(e));
 wx.onTouchCancel(() => touch.touchCancel());
 
-/* ---------------- 生命周期 ---------------- */
+/* ---------------- 生命周期（唯一注册，含 shareTrial 墙钟判定） ---------------- */
 let last = Date.now();
+let acc = 0;
+
 wx.onHide(() => {
+  const nowMs = Date.now();
+  game.onAppHide(nowMs);
   game.setHidden(true);
-  touch.reset(); // 切后台时把拖动状态清掉，避免回来还粘着
+  touch.reset();
+  if (testAccess) testAccess.tap.reset();
   sfx.suspend();
 });
-wx.onShow(() => {
-  refreshViewport('show'); // 旋转 / 分屏 / 从后台回来都可能改窗口
-  last = Date.now();
+
+wx.onShow((res) => {
+  const nowMs = Date.now();
+  refreshViewport('show');
+  last = nowMs;
+  acc = 0;
   game.setHidden(false);
-  sfx.resume();
+  const settledShare = game.onAppShow(nowMs);
+  if (game.modal !== 'ad') sfx.resume();
+  // 若刚刚是 shareTrial 返回或刚完成冷启，不再重放旧 query
+  if (!settledShare && res && res.query && res.scene !== 1155) {
+    if (!coldConsumed) {
+      coldConsumed = true;
+      handleLaunchQuery(res.query, { isCold: true });
+    } else {
+      handleLaunchQuery(res.query, { isCold: false });
+    }
+  }
 });
+
 if (wx.onWindowResize) {
   wx.onWindowResize(() => refreshViewport('resize'));
 }
 
-/* ---------------- 全局异常（只记录，不再抛） ---------------- */
+/* ---------------- 全局异常 ---------------- */
 const bootErrors = [];
 function noteError(kind, msg) {
   if (bootErrors.length < 20) bootErrors.push({ kind, msg: String(msg).slice(0, 300), at: Date.now() });
@@ -134,33 +294,58 @@ try {
   /* 低版本没有这些钩子 */
 }
 
-/* ---------------- 分享 ---------------- */
-if (wx.showShareMenu) wx.showShareMenu({ withShareTicket: true });
-if (wx.onShareAppMessage) {
-  wx.onShareAppMessage(() => ({
-    title: '就差一点光 · 拖动一点光，点亮所有水晶',
-  }));
+/* ---------------- 微信原生双菜单转发（一次性注册，带单次降级） ---------------- */
+try {
+  if (typeof wx.onShareAppMessage === 'function') {
+    wx.onShareAppMessage(() => shareController.payload(game, 'friend'));
+  }
+} catch {
+  /* 忽略缺失能力 */
+}
+try {
+  if (typeof wx.onShareTimeline === 'function') {
+    wx.onShareTimeline(() => shareController.payload(game, 'timeline'));
+  }
+} catch {
+  /* 忽略缺失能力 */
+}
+try {
+  if (typeof wx.showShareMenu === 'function') {
+    let fellBack = false;
+    wx.showShareMenu({
+      withShareTicket: true,
+      menus: ['shareAppMessage', 'shareTimeline'],
+      fail() {
+        if (fellBack) return;
+        fellBack = true;
+        try {
+          wx.showShareMenu({ withShareTicket: true });
+        } catch {
+          /* 忽略降级失败 */
+        }
+      },
+    });
+  }
+} catch {
+  /* 忽略缺失能力 */
 }
 
 /* ---------------- 主循环：唯一定时器 + 帧级错误边界 ---------------- */
 refreshViewport('boot');
-let acc = 0;
 let fatalInfo = null;
-const clock = createVisualClock();
 const retryRect = { x: 0, y: 0, w: 0, h: 0 };
 
-// 注意：这里在逻辑坐标系（720×1280）里画，不是 CSS px
 function drawFatal() {
   const winW = VIEW.w;
   const winH = VIEW.h;
   ctx.fillStyle = '#05060a';
   ctx.fillRect(0, 0, winW, winH);
   ctx.fillStyle = 'rgba(248,244,236,0.92)';
-  ctx.font = `500 34px sans-serif`;
+  ctx.font = '500 34px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('画面出错了', winW / 2, winH / 2 - 60);
   ctx.fillStyle = 'rgba(200,212,230,0.7)';
-  ctx.font = `400 22px sans-serif`;
+  ctx.font = '400 22px sans-serif';
   ctx.fillText('这一关没有丢，点下面重试', winW / 2, winH / 2 - 16);
   const w = Math.min(300, winW - 80);
   retryRect.w = w;
@@ -186,7 +371,7 @@ function drawFatal() {
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = 'rgba(248,244,236,0.95)';
-  ctx.font = `500 24px sans-serif`;
+  ctx.font = '500 24px sans-serif';
   ctx.fillText('重试本关', winW / 2, y + 42);
   ctx.textAlign = 'left';
 }
@@ -196,14 +381,13 @@ const runner = createFrameRunner({
     const now = Date.now();
     const deltaMs = now - last;
     last = now;
-    // 视觉时钟：秒、单调、后台冻结（与判定用的 sceneT 各自独立，但单位一致）
     clock.tick(deltaMs, game.hidden);
     const plan = planFrame(acc, deltaMs / 1000);
     acc = plan.acc;
     for (let i = 0; i < plan.steps.length; i++) game.update(plan.steps[i]);
   },
   draw() {
-    guard.reset(); // 上一帧若中途抛错，先把 save/clip/alpha 清干净
+    guard.reset();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#05060a';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -212,14 +396,13 @@ const runner = createFrameRunner({
       drawFatal();
       return;
     }
-    // 注意：这里必须传"秒"。曾经把 RAF 的毫秒直接当秒传，相位快 1000 倍，
-    // 真机表现为光点抽搐。
     draw(ctx, game, clock.time);
+    drawInviteBanner();
+    if (testAccess) testAccess.drawBadge(ctx, game);
   },
   onEvent(kind, info) {
     if (kind === 'error') console.error(`[draw/update] ${info.phase}: ${info.message}`, info.stack || '');
     if (kind === 'degrade') {
-      // 连续失败：先降画质，再重算 DPR
       if (quality.degrade()) {
         console.warn('[quality] 连续绘制失败，降级到', quality.tier.name);
         refreshViewport('degrade');
@@ -241,12 +424,14 @@ function retryFromFatal() {
 
 runner.start();
 
-/* ---------------- 内部 QA 口（正式包不包含） ---------------- */
+/* ---------------- 内部 QA 口（仅 wechat-dev 包含） ---------------- */
 if (QA) {
   installQa({
-    game,
+    getGame: () => game,
+    testAccess,
+    shareController,
     buildId: BUILD_ID,
-    adUnitId: AD_UNIT_ID,
+    adUnitId: ads.available ? (AD_UNIT_ID || 'multi') : '',
     ads,
     layout: () => ({
       scale: layout.scale,
@@ -263,26 +448,27 @@ if (QA) {
       step: STEP,
     }),
     extra: {
-    refresh: () => refreshViewport('qa'),
-    diag: () => ({
-      build: BUILD_ID,
-      quality: quality.tier.name,
-      fatal: runner.fatal,
-      consecutive: runner.consecutive,
-      lastError: runner.lastError,
-      errors: runner.errors,
-      bootErrors,
-      step: STEP,
-    }),
-    retry: () => retryFromFatal(),
-    setQuality: (name) => {
-      const ok = quality.set(name);
-      if (ok) refreshViewport('quality');
-      return { ok, tier: quality.tier.name, dpr: plat.dpr };
-    },
-    quality: () => quality.tier.name,
+      refresh: () => refreshViewport('qa'),
+      diag: () => ({
+        build: BUILD_ID,
+        channel: CHANNEL,
+        quality: quality.tier.name,
+        fatal: runner.fatal,
+        consecutive: runner.consecutive,
+        lastError: runner.lastError,
+        errors: runner.errors,
+        bootErrors,
+        step: STEP,
+      }),
+      retry: () => retryFromFatal(),
+      setQuality: (name) => {
+        const ok = quality.set(name);
+        if (ok) refreshViewport('quality');
+        return { ok, tier: quality.tier.name, dpr: plat.dpr };
+      },
+      quality: () => quality.tier.name,
     },
   });
 }
 
-console.log(`[boot] ${contentStamp()} build=${BUILD_ID} platform=${plat.kind} world=${WORLD.w}x${WORLD.h}`);
+console.log(`[boot] ${contentStamp()} build=${BUILD_ID} channel=${CHANNEL} platform=${plat.kind} world=${WORLD.w}x${WORLD.h}`);

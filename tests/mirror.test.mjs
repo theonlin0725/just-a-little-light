@@ -9,21 +9,20 @@ let pass = 0; let fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`  ✓ ${m}`); } else { fail++; console.log(`  ✗ ${m}`); } };
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 
-console.log('\n[1] 只镜像 1–24；25–60 不做左右镜像（本轮只做沿墙压缩）');
+console.log('\n[1] 经典 1–14 关为镜像单左墙，15–19 关为双岸左右真墙，20–60 关为光学折反关');
 {
   ok(LIVE.length === 60, `关卡总数 ${LIVE.length}`);
-  // 沿墙压缩已经在生成器里固化，运行时 25–60 只做 fit（bounds/lights 夹取），几何应与数据完全一致
-  const sameGeom = (live, raw) => JSON.stringify(live.crystals.map((c) => ({ x: c.x, y: c.y, lights: c.lights })))
-      === JSON.stringify(raw.crystals.map((c) => ({ x: c.x, y: c.y, lights: c.lights })))
-    && live.blocks.length === raw.blocks.length
-    && live.blocks.every((poly, i) => poly.every((p, k) => Math.abs(p.y - raw.blocks[i][k].y) < 1e-6 && Math.abs(p.x - raw.blocks[i][k].x) < 1e-6));
-  let mirrored = 0;
-  for (let i = 0; i < RAW.length; i++) {
-    if (LIVE[i].mirrored) mirrored++;
-    if (RAW[i].id <= MIRROR_THROUGH) ok(!!LIVE[i].mirrored, `第 ${RAW[i].id} 关为镜像关`);
-    else ok(!LIVE[i].mirrored && sameGeom(LIVE[i], RAW[i]), `第 ${RAW[i].id} 关未镜像，几何与数据一致`);
+  const classic = LIVE.filter((l) => l.mode === 'classic');
+  const beam = LIVE.filter((l) => l.mode === 'beam');
+  ok(classic.length === 19 && beam.length === 41, `19 经典 + 41 光学`);
+  for (const l of classic) {
+    if (l.id <= MIRROR_THROUGH) {
+      ok(!!l.mirrored && !!l.wallL && !l.wallR, `第 ${l.id} 关为镜像单左墙`);
+    } else {
+      ok(!l.mirrored && !!l.wallL && !!l.wallR, `第 ${l.id} 关为双岸左右真墙`);
+    }
   }
-  ok(mirrored === MIRROR_THROUGH, `共 ${mirrored} 关镜像`);
+  for (const l of beam) ok(!l.mirrored && l.mode === 'beam', `第 ${l.id} 关为光学折反关`);
   ok(WALL_SQUASH > 0 && WALL_SQUASH < 1, `沿墙压缩系数 ${WALL_SQUASH}（已固化在生成数据）`);
 }
 

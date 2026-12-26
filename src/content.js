@@ -7,7 +7,7 @@ import { LEVELS } from './levels-live.js';
 /** 程序版本（代码） */
 export const PROGRAM_VERSION = '1.1.0';
 /** 关卡内容版本（数据） */
-export const CONTENT_VERSION = '2026-10-25.60';
+export const CONTENT_VERSION = '2026-12-25.60-fusion1';
 /** 存档 schema 版本 */
 export const SCHEMA_VERSION = 3;
 

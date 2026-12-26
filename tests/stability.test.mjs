@@ -233,10 +233,16 @@ console.log('\n[BUG-11] 广告：超时后迟到的回调不能结算新请求')
   const p2 = ads.showRewarded(() => {});
   const r2 = await p2;
   ok(r2.status === 'busy', '并发时第二个请求被拒绝');
-  instances[0].__close({ isEnded: true }); // A 的迟到回调
+  instances[0].__close({ isEnded: true }); // A 结算
   const a = await p1;
   ok(a.status === 'completed', 'A 自己正常结算');
-  ok(instances[0].destroyed === true, '结算后实例被销毁，避免旧监听复活');
+  instances[0].__close({ isEnded: true }); // 迟到的重复回调
+  ok(!instances[0].destroyed && instances.length === 1 && ads.isBusy() === false, '单例实例复用且状态复位，迟到回调不误触发新请求');
+  const p3 = ads.showRewarded(() => {});
+  await new Promise((r) => setTimeout(r, 5));
+  instances[0].__close({ isEnded: false });
+  const r3 = await p3;
+  ok(instances.length === 1 && r3.status === 'cancelled', '复用同一单例发起下一次请求互不串台');
   delete globalThis.wx;
 }
 

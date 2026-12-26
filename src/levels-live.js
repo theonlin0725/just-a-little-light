@@ -1,65 +1,142 @@
-// 运行时关卡：1–24 关做水平镜像（左目标、右操作），25–60 保持生成数据原样。
+// 运行时主线 60 关：
+//   * 1–19 关：经典投影精选（1–14 镜像为左侧目标，15–19 保留上下双岸左右真墙）
+//   * 20–30 关：光学入门 11 关（无倒计时渐进教学）
+//   * 31–60 关：六个五关波段（融合 10 关多光源 + 9 关慢速动态挡板）
 //
-// 只在这里变换一次：渲染、判定、提示、验证器读的都是这份结果，
-// 不会出现"画在左边、判定按右边"。
+// 渲染、判定、提示、验证器均从这里读取同一份 LEVELS（长度严格 60）。
 
 import { LEVELS as RAW, VIEW, WALL, WALL_L, BOUNDS, BOUNDS_DUAL, HOLD_TIME } from './levels.js';
+import { CAMPAIGN_BEAM_LEVELS, CAMPAIGN_CHAPTERS } from './campaign-beam-levels.js';
 import { mirrorLevel } from './mirror.js';
 import { fitLevel } from './fit.js';
 
-/**
- * 沿墙方向（世界 y）统一压缩。
- * 这是本轮的关卡几何调整：把沿墙的内容跨度缩到原来的 0.75，
- * 旋转后缩放就能从 0.76 提到 ~1.15，上下光柱随之拉开约 25%。
- * 仿射变换保持共线与相交关系，所以遮挡/点亮关系不变；难度靠重新校验把关。
- */
 export const WALL_SQUASH = 0.75; // 已固化在生成数据里，运行时不再重复压缩
-const CY = 640;
+export { VIEW, WALL, WALL_L, BOUNDS, BOUNDS_DUAL, HOLD_TIME, CAMPAIGN_CHAPTERS };
 
-function squashY(level) {
-  const k = WALL_SQUASH;
-  const f = (y) => CY + (y - CY) * k;
-  const squashMover = (m) => ({
-    ...m,
-    path: (m.path || []).map((p) => ({ ...p, y: f(p.y) })),
-    shape: (m.shape || []).map((p) => ({ ...p, y: p.y * k })),
-  });
-  return {
-    ...level,
-    squashed: true,
-    crystals: (level.crystals || []).map((c) => ({ ...c, y: f(c.y) })),
-    blocks: (level.blocks || []).map((poly) => poly.map((p) => ({ ...p, y: f(p.y) }))),
-    movers: (level.movers || []).map(squashMover),
-    lights: (level.lights || []).map((l) => ({
-      ...l,
-      start: { ...l.start, y: f(l.start.y) },
-      start0: l.start0 ? { ...l.start0, y: f(l.start0.y) } : l.start0,
-      goal: l.goal ? { ...l.goal, y: f(l.goal.y) } : l.goal,
-    })),
-    bounds: level.bounds ? { ...level.bounds, y0: f(level.bounds.y0), y1: f(level.bounds.y1) } : level.bounds,
-    distance: level.distance || null,
-  };
+/** 经典篇关卡上限（含） */
+export const CLASSIC_LEVEL_COUNT = 19;
+/** 镜像上限（新序号：1–14 为单左镜像墙，15–19 保留双岸左右真墙） */
+export const MIRROR_THROUGH = 14;
+
+/** 精选经典源关 ID（按新序号 1–19 排列） */
+export const CLASSIC_PICKS = [1, 2, 3, 13, 14, 15, 18, 19, 22, 33, 25, 27, 28, 31, 37, 41, 45, 49, 60];
+
+const CLASSIC_NAMES = [
+  '初次投光', '一线天', '双星', '走影', '摆渡',
+  '双摆', '潮汐', '呼吸', '巡夜', '心电',
+  '双生', '两仪', '交辉', '合流', '双岸',
+  '双门', '潮间带', '双灯双岸', '两岸尽明',
+];
+
+const CLASSIC_TIPS = {
+  1: '拖动光源，照亮水晶',
+  2: '从两块挡板之间的窄缝穿过去',
+  3: '两颗都要亮，位置要同时照顾上下',
+  4: '等影子移开再停住',
+  8: '亮圈后会膨胀，等它缩回去',
+  11: '两盏光各自点亮同色形水晶',
+  12: '双色水晶需要两盏光同时照亮',
+  15: '上下两岸的水晶要同时亮着',
+  19: '两岸、两盏灯、会动的影子',
+};
+
+// [周期秒, 各 mover 的 phase, shape 等比系数, path 的 y 增量]
+const CLASSIC_TUNING = {
+  8: [14, [0.70], 0.90, 0],
+  9: [12, [0.50], 0.80, 20],
+  10: [16, [0, 0.55], 0.90, 0],
+  14: [15, [0.15], 0.90, 0],
+  19: [16, [0, 0.70], 0.80, 0],
+};
+
+/** 历史旧版 → 新版 60 关同题 best 继承表（仅原位同题继承） */
+export const LEGACY_SAME_BEST_IDS = [1, 3, 20, 21];
+
+/** 旧光学 ID (20..60) → 新主线 ID 的 hints 迁移映射（保留已有永久权益） */
+export const LEGACY_HINT_MAP = {
+  20: 20, 21: 21, 22: 54, 23: 32, 24: 49, 25: 22, 26: 56, 27: 23,
+  28: 24, 29: 33, 30: 51, 33: 46, 34: 25, 35: 26, 36: 52, 37: 35,
+  38: 27, 39: 38, 40: 40, 41: 28, 42: 36, 43: 39, 44: 42, 45: 37,
+  46: 45, 47: 47, 48: 29, 49: 58, 50: 34, 51: 41, 52: 30, 53: 50,
+  54: 59, 55: 44, 56: 53, 57: 43, 58: 55, 59: 48, 60: 60,
+};
+
+function clone(v) {
+  return JSON.parse(JSON.stringify(v));
 }
 
-export { VIEW, WALL, WALL_L, BOUNDS, BOUNDS_DUAL, HOLD_TIME };
+function buildClassicLevels() {
+  return CLASSIC_PICKS.map((srcId, idx) => {
+    const newId = idx + 1;
+    const raw = RAW.find((l) => l.id === srcId);
+    const copy = clone(raw);
+    copy.sourceId = srcId;
+    copy.id = newId;
+    copy.name = CLASSIC_NAMES[idx];
+    copy.tip = CLASSIC_TIPS[newId] || undefined;
+    copy.mode = 'classic';
+    copy.chapter = 'classic';
+    copy.hold = 3;
+    copy.timeLimit = 0;
+    copy.distance = null;
 
-/** 默认镜像到第几关（含） */
-export const MIRROR_THROUGH = 24;
+    // C2 追加窄缝下挡板（镜像前，顶点顺序：左上、右上、右下、左下）
+    if (srcId === 2) {
+      copy.blocks.push([
+        { x: 310, y: 662 },
+        { x: 345, y: 662 },
+        { x: 345, y: 832 },
+        { x: 310, y: 832 },
+      ]);
+    }
 
-// 展示层改名：墙面从左右变上下后，个别关卡名不再贴切（不改数据，只改显示）
-const RENAME = { 39: '上下' };
+    // 调优指定动态关（先清掉旧 _path 缓存）
+    const tune = CLASSIC_TUNING[newId];
+    if (tune && Array.isArray(copy.movers)) {
+      const [period, phases, scale, dy] = tune;
+      copy.movers = copy.movers.map((m, mi) => {
+        const next = { ...m };
+        delete next._path;
+        next.period = period;
+        if (phases[mi] !== undefined) next.phase = phases[mi];
+        next.shape = (m.shape || []).map((p) => ({ x: p.x * scale, y: p.y * scale }));
+        next.path = (m.path || []).map((p) => ({ x: p.x, y: p.y + dy }));
+        if (next.pulse) {
+          next.pulse = { ...next.pulse, period: period / 2 };
+        }
+        return next;
+      });
+    }
 
-export const LEVELS = RAW.map((l) => {
-  const base = l.id <= MIRROR_THROUGH ? mirrorLevel(l) : l;
-  const squashed = base;
-  const fit = fitLevel(squashed, squashed.bounds || BOUNDS);
-  const out = {
-    ...squashed,
-    bounds: fit.bounds,
-    fitBox: fit.fitBox,
-    lights: fit.lights.length ? fit.lights : squashed.lights,
-  };
-  return RENAME[l.id] ? { ...out, name: RENAME[l.id] } : out;
-});
+    // 1–14 单左镜像墙；15–19 保留双岸左右真墙
+    let base;
+    if (newId <= MIRROR_THROUGH) {
+      base = mirrorLevel(copy);
+    } else {
+      base = {
+        ...copy,
+        mirrored: false,
+        wallL: WALL_L,
+        wallR: WALL,
+        bounds: copy.bounds ? { ...copy.bounds } : { ...BOUNDS_DUAL },
+      };
+    }
 
+    const fit = fitLevel(base, base.bounds || BOUNDS);
+    return {
+      ...base,
+      bounds: fit.bounds,
+      fitBox: fit.fitBox,
+      lights: fit.lights.length ? fit.lights : base.lights,
+      mode: 'classic',
+      chapter: 'classic',
+      hold: 3,
+      timeLimit: 0,
+      distance: null,
+    };
+  });
+}
+
+const CLASSIC_LEVELS = buildClassicLevels();
+export const LEVELS = [...CLASSIC_LEVELS, ...CAMPAIGN_BEAM_LEVELS];
 export const LEVEL_COUNT = LEVELS.length;

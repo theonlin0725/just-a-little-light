@@ -9,13 +9,13 @@
 
 export const MECHANICS = [
   // 基础规则：拖动 + 全部点亮 + 连续保持 3 秒
-  { id: 'basic', first: 1, text: '拖动光源，让墙上的水晶亮起来' },
-  { id: 'multi', first: 3, text: '几颗水晶要同时亮着，影子会互相挤压' },
-  { id: 'mover', first: 13, text: '挡板会移动，等它让开的间隙再保持' },
-  { id: 'roamer', first: 19, text: '它会胀大：亮一圈前摇之后，等它缩回去' },
-  { id: 'dualLight', first: 25, text: '两盏灯：点亮的那盏外圈会转，点它就能拖' },
-  { id: 'bothLights', first: 27, text: '带两个点的水晶，要两盏灯同时照到' },
-  { id: 'twoSides', first: 37, text: '上下两侧的水晶，要在同一段时间里同时亮' },
+  { id: 'basic', first: 1, text: '拖动光源，照亮水晶' },
+  { id: 'multi', first: 3, text: '让两颗水晶一起亮' },
+  { id: 'mover', first: 4, text: '等影子移开再停住' },
+  { id: 'roamer', first: 8, text: '亮圈后会膨胀，等它缩回去' },
+  { id: 'dualLight', first: 11, text: '两盏光各自点亮同色形水晶' },
+  { id: 'bothLights', first: 12, text: '双色水晶需要两盏光同时照亮' },
+  { id: 'twoSides', first: 15, text: '上下两岸要一起亮' },
 ];
 
 /** 这一关是否是某个机制的"首次引入关"；是就返回那条教学配置 */

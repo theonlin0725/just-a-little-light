@@ -88,50 +88,50 @@ ok(back > out + 60 && back < out * 2.2, `回程也算距离（共 ${back.toFixed
 game.restart();
 ok(game.distance === 0, '重开后距离清零');
 
-console.log('\n[5] 双光源：点哪盏拖哪盏');
-game.startLevel(24); // 第 25 关 双生
-ok(game.lights.length === 2, '第 25 关有两盏灯');
-ok(game.active === 0, '默认选中第 1 盏');
-const L1 = game.lights[1].pos;
-const s1 = sceneToScreen(L1, game.sceneLayout, game.sceneDir);
-game.pointerDown(s1.x, s1.y);
-ok(game.active === 1, '点在第 2 盏上就切到第 2 盏');
-const before1 = game.lights[0].target.x;
-const s2 = sceneToScreen({ x: L1.x - 40, y: L1.y }, game.sceneLayout, game.sceneDir);
-game.pointerMove(s2.x, s2.y);
-game.update(1 / 60);
-ok(Math.abs(game.lights[0].target.x - before1) < 0.01, '拖动只影响选中的那一盏');
+console.log('\n[5] 第 1–19 关经典互动 + 第 20–60 关光学模式均正常进入且不自动通关');
+{
+  let bad = 0;
+  for (let i = 0; i < LEVELS.length; i++) {
+    const gg = new Game();
+    gg.startLevel(i);
+    if (gg.phase !== 'play') bad++;
+    const waitAfter = LEVELS[i].movers && LEVELS[i].movers.length ? 12 : 3.4;
+    run(gg, waitAfter);
+    if (gg.phase === 'win') { bad++; console.log(`     ✗ 第 ${i + 1} 关开局即通关`); }
+  }
+  ok(bad === 0, `全部 ${LEVELS.length} 关均正常进入且无开局自赢`);
+}
 
-console.log('\n[6] 36 关都能进入，且解位置确实满足');
+console.log('\n[6] 全部 60 关在设计解上可以通关');
 let allOk = true;
 for (let i = 0; i < LEVELS.length; i++) {
+  const lv = LEVELS[i];
   const gg = new Game();
   gg.startLevel(i);
-  if (gg.crystals.length === 0) allOk = false;
-  // 把每盏灯都放到设计解上，跑到出现干净窗口为止（最多等两个周期）
-  LEVELS[i].lights.forEach((l, k) => teleport(gg, l.goal.x, l.goal.y, k));
-  const period = Math.max(6, ...LEVELS[i].movers.map((m) => m.period));
-  let waited = 0;
-  while (gg.phase === 'play' && waited < period * 2 + 4) {
-    gg.update(1 / 60);
-    waited += 1 / 60;
+  if (lv.mode === 'beam') {
+    for (const st of lv.solution || []) {
+      if (st.move) gg.beam.place(st.move, st.x, st.y);
+      if (st.angle) gg.beam.setAngle(st.angle, st.deg);
+      if (st.wait) run(gg, st.wait);
+      else gg.update(1 / 60);
+    }
+    const waitAfter = LEVELS[i].movers && LEVELS[i].movers.length ? 12 : 3.4;
+    run(gg, waitAfter);
+  } else {
+    lv.lights.forEach((l, k) => teleport(gg, l.goal.x, l.goal.y, k));
+    const period = Math.max(6, ...(lv.movers || []).map((m) => m.period));
+    let waited = 0;
+    while (gg.phase === 'play' && waited < period * 2 + 4) {
+      gg.update(1 / 60);
+      waited += 1 / 60;
+    }
   }
   if (gg.phase !== 'win') {
     allOk = false;
-    console.log(`     ✗ 第 ${i + 1} 关 ${LEVELS[i].name} 等满两个周期仍未通关（hold=${gg.holdTime.toFixed(2)}）`);
+    console.log(`     ✗ 第 ${i + 1} 关 ${lv.name} 未能通关（hold=${gg.holdTime.toFixed(2)}）`);
   }
 }
 ok(allOk, `全部 ${LEVELS.length} 关在设计解上可以通关`);
-
-console.log('\n[7] 开局不能已经通关');
-let startBad = 0;
-for (let i = 0; i < LEVELS.length; i++) {
-  const gg = new Game();
-  gg.startLevel(i);
-  run(gg, 3.4);
-  if (gg.phase === 'win') { startBad++; console.log(`     ✗ 第 ${i + 1} 关开局即通关`); }
-}
-ok(startBad === 0, '没有任何一关开局就通关');
 
 console.log(`\n${fail ? '❌' : '✅'} 通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);
