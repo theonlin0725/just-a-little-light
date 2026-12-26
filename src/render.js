@@ -757,7 +757,7 @@ function drawDust(ctx, g, time) {
 
 const fmtT = (t) => `${t.toFixed(1)}″`;
 
-function pill(ctx, r, { active = false, label, sub, alpha = 1, dim = false, pressed = false } = {}) {
+function pill(ctx, r, { active = false, label, sub, alpha = 1, dim = false, pressed = false, arrow = false } = {}) {
   ctx.save();
   ctx.globalAlpha = alpha;
   const rr = pressed ? 0.96 : 1;
@@ -769,12 +769,26 @@ function pill(ctx, r, { active = false, label, sub, alpha = 1, dim = false, pres
   ctx.strokeStyle = active ? `rgba(${WARM},0.5)` : 'rgba(255,255,255,0.10)';
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = dim ? 'rgba(160,172,192,0.42)' : active ? 'rgba(255,240,215,0.96)' : 'rgba(214,224,238,0.72)';
+  const fg = dim ? 'rgba(160,172,192,0.42)' : active ? 'rgba(255,240,215,0.96)' : 'rgba(214,224,238,0.72)';
+  ctx.fillStyle = fg;
   ctx.font = `500 ${sub ? 25 : 23}px ${FONT_UI}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + (sub ? -8 : 1));
+  const cy = r.y + r.h / 2 + (sub ? -8 : 1);
+  if (arrow) {
+    const tw = ctx.measureText(label).width;
+    const gap = 8;
+    const glyphW = 20;
+    const totalW = tw + gap + glyphW;
+    const leftX = r.x + r.w / 2 - totalW / 2;
+    ctx.textAlign = 'left';
+    ctx.fillText(label, leftX, cy);
+    drawForwardArrowGlyph(ctx, leftX + tw + gap + glyphW / 2, cy, 0.56, fg);
+  } else {
+    ctx.fillText(label, r.x + r.w / 2, cy);
+  }
   if (sub) {
+    ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(190,204,224,0.5)';
     ctx.font = `400 17px ${FONT_UI}`;
     ctx.fillText(sub, r.x + r.w / 2, r.y + r.h / 2 + 15);
@@ -1771,9 +1785,10 @@ function drawRemoveUI(ctx, g, time) {
     ctx.restore();
   }
 
-  // 底部条
+  // 底部条（选中障碍后上移标题与副标题，避免与 removeOk 按钮重叠）
+  const hasSel = !!g.removeSel;
   ctx.save();
-  roundRect(ctx, 40, 946, 640, 210, 22);
+  roundRect(ctx, 40, hasSel ? 918 : 946, 640, hasSel ? 236 : 210, 22);
   ctx.fillStyle = 'rgba(8,11,18,0.94)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.08)';
@@ -1784,17 +1799,17 @@ function drawRemoveUI(ctx, g, time) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(236,242,252,0.9)';
   ctx.font = `500 24px ${FONT_UI}`;
-  ctx.fillText(g.removeSel ? '移除这一块障碍？' : '点一下要移除的障碍物', VIEW.w / 2, 986);
+  ctx.fillText(hasSel ? '移除这一块障碍？' : '点一下要移除的障碍物', VIEW.w / 2, hasSel ? 950 : 986);
   ctx.fillStyle = 'rgba(160,175,198,0.6)';
   ctx.font = `400 17px ${FONT_UI}`;
-  ctx.fillText('只对当前这一局有效，重开会恢复完整布局', VIEW.w / 2, 1020);
+  ctx.fillText('只对当前这一局有效，重开会恢复完整布局', VIEW.w / 2, hasSel ? 980 : 1020);
   ctx.restore();
 
-  if (g.removeSel) {
+  if (hasSel) {
     const policy = rewardPolicy('removeObstacle', g, g.rewardPolicyOpts || {});
-    pill(ctx, g.ui.removeOk, { active: true, label: policy.label });
+    pill(ctx, g.ui.removeOk, { active: true, label: policy.label, arrow: !!policy.showArrow });
   }
-  pill(ctx, g.ui.removeCancel, { label: g.removeSel ? '换个目标' : '取消' });
+  pill(ctx, g.ui.removeCancel, { label: hasSel ? '换个目标' : '取消' });
 }
 
 /* ---------------- 选关 ---------------- */

@@ -25,8 +25,8 @@ const AD_UNIT_ID = __WX_AD_UNIT_ID__;
 const AD_UNIT_IDS = __WX_AD_UNIT_IDS__;
 const BUILD_ID = __WX_BUILD_ID__;
 const QA = __WX_QA__;
-const TEST_ACCESS = typeof __WX_TEST_ACCESS__ !== 'undefined' ? __WX_TEST_ACCESS__ : false;
-const CHANNEL = typeof __WX_CHANNEL__ !== 'undefined' ? __WX_CHANNEL__ : 'release';
+const TEST_ACCESS = __WX_TEST_ACCESS__;
+const CHANNEL = __WX_CHANNEL__;
 
 initWxPlatform(wx);
 
@@ -41,7 +41,7 @@ const ctx = canvas.getContext('2d');
 const guard = createCtxGuard(ctx);
 
 const normalGame = new Game({
-  saveKey: CHANNEL === 'qa' ? 'projection.save.dev.v1' : CHANNEL === 'trial' ? 'projection.save.trial.v1' : 'projection.save.v3',
+  saveKey: __WX_CHANNEL__ === 'qa' ? 'projection.save.dev.v1' : __WX_CHANNEL__ === 'trial' ? 'projection.save.trial.v1' : 'projection.save.v3',
 });
 let game = normalGame;
 

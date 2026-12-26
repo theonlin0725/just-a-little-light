@@ -224,7 +224,9 @@ export function createTestAccessController({
     if (!isAdmin) return false;
     const oldAdmin = adminGame;
     if (oldAdmin) {
-      if (typeof oldAdmin.cancelPendingReward === 'function') oldAdmin.cancelPendingReward();
+      if (oldAdmin.pendingReward && typeof oldAdmin.cancelPendingReward === 'function') {
+        oldAdmin.cancelPendingReward(oldAdmin.pendingReward.token);
+      }
       oldAdmin.clearTransient();
       oldAdmin.beam = null;
     }

@@ -7,10 +7,13 @@ import { ads } from './ads.js';
 const BUILD_NO_AD_POLICY =
   typeof __WX_NO_AD_POLICY__ !== 'undefined' ? __WX_NO_AD_POLICY__ : 'shareTrial';
 
-const VALID_POLICIES = new Set(['shareTrial', 'claim']);
+const VALID_POLICIES = new Set(['share', 'shareTrial', 'claim']);
 
 export function normalizeNoAdPolicy(v) {
-  return VALID_POLICIES.has(v) ? v : 'shareTrial';
+  const s = typeof v === 'string' ? v.trim() : v;
+  if (s === 'claim') return 'claim';
+  if (s === 'share' || s === 'shareTrial') return 'shareTrial';
+  return VALID_POLICIES.has(s) ? s : 'shareTrial';
 }
 
 export function defaultNoAdPolicy() {
@@ -59,7 +62,7 @@ export const REWARD_SUCCESS_TEXT = {
  * @param {object} [opts]
  * @param {string} [opts.platform] 'wx' | 'web'
  * @param {string} [opts.adUnitId] 显式广告位 ID（传入则覆盖 ads.getUnitId）
- * @param {'shareTrial'|'claim'} [opts.noAdPolicy]
+ * @param {'share'|'shareTrial'|'claim'} [opts.noAdPolicy]
  * @param {boolean} [opts.simulatedVideo] web 端是否走模拟激励视频
  * @param {string} [opts.skinId] unlockSkin 时传入
  * @returns {{ mode: 'free'|'video'|'shareTrial'|'claim', label: string, shortLabel?: string, placement: string, showArrow: boolean }}

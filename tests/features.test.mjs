@@ -218,10 +218,11 @@ console.log('\n[4] 广告：切关作废回调 / 不重复播放 / 暂停计时'
 console.log('\n[5] 皮肤解锁与持久化');
 {
   for (const k of Object.keys(store)) delete store[k];
+  ok(SKINS.filter((s) => !s.free).every((s) => s.tag === '转发解锁'), '未解锁皮肤元信息 tag 统一为转发解锁');
   const g = new Game();
   const target = SKINS.find((s) => !s.free);
   ok(!g.skinUnlocked(target.id), '付费皮肤初始锁定');
-  g.unlockSkin(target.id); // 模拟广告
+  g.unlockSkin(target.id); // 模拟转发解锁
   g.save.skins.unlocked.push(target.id); // 直接给（此处只验证状态机）
   g.equipSkin(target.id);
   ok(g.skin.id === target.id && g.save.skins.equipped === target.id, '装备后写入存档');

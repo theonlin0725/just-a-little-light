@@ -23,9 +23,8 @@ const adUnitIds = {
   hint: String(process.env.WX_AD_UNIT_ID_HINT || rawAdIds.hint || '').trim(),
   skin: String(process.env.WX_AD_UNIT_ID_SKIN || rawAdIds.skin || '').trim(),
 };
-const noAdPolicy = String(process.env.WX_NO_AD_POLICY || cfg.noAdPolicy || 'shareTrial').trim() === 'claim'
-  ? 'claim'
-  : 'shareTrial';
+const rawNoAdPolicy = String(process.env.WX_NO_AD_POLICY || cfg.noAdPolicy || 'shareTrial').trim();
+const noAdPolicy = rawNoAdPolicy === 'claim' ? 'claim' : 'shareTrial';
 const adConfigured = !!(adUnitId || adUnitIds.hint || adUnitIds.skin);
 
 const onlyRelease = process.argv.includes('--release-only');

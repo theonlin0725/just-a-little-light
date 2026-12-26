@@ -6,7 +6,7 @@ import { computeLayout, toLogical as toLogicalIn, drawTransform } from './viewpo
 import { planFrame } from './loop.js';
 import { createVisualClock } from './clock.js';
 import { skinById } from './skins.js';
-import { createShareController, parseLaunchLevel } from './share.js';
+import { createShareController, parseLaunchLevel, handleWebShareReward } from './share.js';
 import { createTestAccessController, isTestAccessAllowed } from './test-access.js';
 
 const canvas = document.getElementById('stage');
@@ -40,8 +40,30 @@ const shareController = createShareController({
 });
 
 normalGame.onForward = (g) => shareController.forward(g);
-normalGame.onShareReward = (g) => shareController.forward(g);
+normalGame.onShareReward = (g, pending) => {
+  const data = shareController.payload(g, 'friend');
+  const levelNo =
+    g && g.phase === 'win' && g.result
+      ? g.result.levelNo
+      : g && g.phase !== 'title' && g.phase !== 'levels' && g.level && Number.isInteger(g.level.id)
+        ? g.level.id
+        : null;
+  const base = `${location.origin}${location.pathname}`;
+  const url = levelNo ? `${base}?level=${levelNo}` : base;
+  return handleWebShareReward(g, pending, { title: data.title, url });
+};
 normalGame.onWinPrewarm = (g) => shareController.prewarmWin(g);
+
+document.addEventListener('visibilitychange', () => {
+  const nowMs = Date.now();
+  if (document.hidden) {
+    game.onAppHide(nowMs);
+    game.setHidden(true);
+  } else {
+    game.setHidden(false);
+    game.onAppShow(nowMs);
+  }
+});
 
 const testAccess = isLocal
   ? createTestAccessController({
